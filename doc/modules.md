@@ -83,6 +83,20 @@ CPU:
 | Tenstorrent `BFP_B` (`Bfp8_b`, `Bfp4_b`, `Bfp2_b`) | `bfp`, with AVX-512 and RVV fast paths; checked bit for bit against tt-metal via `scripts/tt-oracle` |
 | GGUF `Q8_0`, `Q6_K` decode | `gguf`, checked against ggml via `scripts/gguf-oracle` |
 
+## `cast`
+
+Scalar casts that name what happens to a value that doesn't fit, for code
+that lints `as` (Clippy's `cast_*` lints). `use miraculix::cast::Cast;` adds
+them as methods to every primitive number; lossless conversions stay `From`.
+
+| Method | From → to | A value that doesn't fit |
+|---|---|---|
+| `nearest_as::<T>()` | int → float, `f64` → `f32` | rounds to nearest, ties to even (as `as`) |
+| `saturating_as::<T>()` | float → int | fraction dropped, clamped, NaN → 0 (as `as`) |
+| `saturating_as::<T>()` | int → int | clamped to `T::MIN`/`T::MAX` |
+| `wrapping_as::<T>()` | int → int | keeps the low bits (as `as`) |
+| `checked_as::<T>()` | int → int, float → int | `None` |
+
 ## `mmio`
 
 `miraculix::mmio::{copy_to_wc, copy_from_wc}` copy into and out of
