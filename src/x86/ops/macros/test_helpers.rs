@@ -39,7 +39,8 @@ macro_rules! slice_binop_lifted_matches_scalar_test {
             let Some(proof) = <$LiftProof>::detect() else {
                 return;
             };
-            for len in [0usize, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 100] {
+            // Every tail: none, a masked one, a whole vector plus a masked one.
+            for len in (0usize..=33).chain([100]) {
                 let a: Vec<$Elem> = (0..len).map(|i| i as $Elem + 1 as $Elem).collect();
                 let b: Vec<$Elem> = (0..len).map(|i| (len - i) as $Elem + 1 as $Elem).collect();
                 let mut out = vec![Default::default(); len];

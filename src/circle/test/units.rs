@@ -415,6 +415,20 @@ fn reduction_splits() {
     let rel = split_error(&[c64::PIO2_HI, c64::PIO2_LO]);
     assert!(rel < 2f64.powi(-86), "PIO2_HI + PIO2_LO: {rel:e}");
 
+    let s = c64::PIO2_SPLIT24;
+    for &p in &s[..3] {
+        assert!(
+            significant_bits(p) <= 24,
+            "{p:e}: {} bits",
+            significant_bits(p)
+        );
+    }
+    let rel = split_error(&s);
+    assert!(
+        rel * core::f64::consts::FRAC_PI_2 < 5.3e-40,
+        "f64 split for f32: {rel:e}"
+    );
+
     let s = c32::PIO2_SPLIT.map(f64::from);
     for &p in &s[..3] {
         assert!(
@@ -571,6 +585,7 @@ fn conversion_specials() {
 }
 
 #[test]
+#[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
 #[should_panic(expected = "assertion")]
 fn conversion_length_mismatch_panics() {
     convert_f64(&[1.0], Angle::Degrees, Angle::Turns, &mut [0.0; 2]);

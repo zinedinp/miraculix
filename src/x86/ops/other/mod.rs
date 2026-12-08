@@ -1,5 +1,5 @@
 //! Guide "Other" + non-Intel extensions:
-//! AMD [`amd3dnow`]/[`sse4a`]/[`fma4`]/[`xop`]; RTM [`rtm`];
+//! AMD [`amd3dnow`]/[`sse4a`]/[`fma4`]/[`xop`]; RTM `rtm` (feature `nightly-rtm`);
 //! [`popcnt`]/[`aes`]/[`pclmulqdq`]/[`gfni`]/[`vaes`]/[`vpclmulqdq`]/[`sha`].
 //! See `resources/Intel Intrinsics Guide/index.html`.
 

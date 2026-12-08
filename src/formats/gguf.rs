@@ -26,10 +26,8 @@ fn half(lo: u8, hi: u8) -> f32 {
 pub fn dequantize_q8_0(blocks: &[u8], out: &mut [f32]) {
     assert_eq!(out.len() % Q8_0_BLOCK, 0);
     assert_eq!(blocks.len(), out.len() / Q8_0_BLOCK * Q8_0_BYTES);
-    for (b, o) in blocks
-        .chunks_exact(Q8_0_BYTES)
-        .zip(out.chunks_exact_mut(Q8_0_BLOCK))
-    {
+    let (out, _) = out.as_chunks_mut::<Q8_0_BLOCK>();
+    for (b, o) in blocks.as_chunks::<Q8_0_BYTES>().0.iter().zip(out) {
         let d = half(b[0], b[1]);
         for (y, &q) in o.iter_mut().zip(&b[2..]) {
             *y = (q as i8) as f32 * d;
@@ -46,10 +44,8 @@ pub fn dequantize_q8_0(blocks: &[u8], out: &mut [f32]) {
 pub fn dequantize_q6_k(blocks: &[u8], out: &mut [f32]) {
     assert_eq!(out.len() % Q6_K_BLOCK, 0);
     assert_eq!(blocks.len(), out.len() / Q6_K_BLOCK * Q6_K_BYTES);
-    for (b, y) in blocks
-        .chunks_exact(Q6_K_BYTES)
-        .zip(out.chunks_exact_mut(Q6_K_BLOCK))
-    {
+    let (out, _) = out.as_chunks_mut::<Q6_K_BLOCK>();
+    for (b, y) in blocks.as_chunks::<Q6_K_BYTES>().0.iter().zip(out) {
         let (ql_all, rest) = b.split_at(128);
         let (qh_all, rest) = rest.split_at(64);
         let (sc_all, dh) = rest.split_at(16);
@@ -60,7 +56,7 @@ pub fn dequantize_q6_k(blocks: &[u8], out: &mut [f32]) {
             for l in 0..32 {
                 let is = l / 16;
                 let q = |lo: u8, hi: u8| ((lo | (hi << 4)) as i8) as i32 - 32;
-                let q1 = q(ql[l] & 0xF, (qh[l] >> 0) & 3);
+                let q1 = q(ql[l] & 0xF, qh[l] & 3);
                 let q2 = q(ql[l + 32] & 0xF, (qh[l] >> 2) & 3);
                 let q3 = q(ql[l] >> 4, (qh[l] >> 4) & 3);
                 let q4 = q(ql[l + 32] >> 4, (qh[l] >> 6) & 3);

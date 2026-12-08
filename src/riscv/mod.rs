@@ -8,7 +8,6 @@ pub mod auto;
 pub mod class;
 pub mod features;
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 pub(crate) mod poly;
 pub mod shortpath;
 pub mod tiers;

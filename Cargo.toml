@@ -1,6 +1,6 @@
 [package]
 name = "miraculix"
-version = "0.8.0"
+version = "0.8.1"
 authors = ["Zinedin Polic"]
 edition = "2024"
 rust-version = "1.100.1"
@@ -80,8 +80,9 @@ half = "2.7.1"
 raw-cpuid = { version = "11.6.0", default-features = false }
 
 # OS probes only (not bare-metal / none): getauxval or elf_aux_info / sysctl
-# for CPU features (non-x86), sysfs / sysctl for `cache` (every arch).
-[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_vendor = "apple"))'.dependencies]
+# for CPU features (non-x86), sysfs / sysctl for `cache` (Linux, Apple; every
+# arch). FreeBSD has no `cache` probe, so x86 there (CPUID) needs no libc.
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", all(target_os = "freebsd", not(any(target_arch = "x86", target_arch = "x86_64")))))'.dependencies]
 libc = { version = "0.2.191", default-features = false }
 
 # aarch64: `IsProcessorFeaturePresent`; every arch: `cache` topology

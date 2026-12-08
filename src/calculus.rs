@@ -11,9 +11,9 @@
 //! | `calculus/slices.rs` | the slice loop and API generator the SIMD modules share |
 //!
 //! The functions here are the portable scalar path (every target); the SIMD
-//! versions with `_with(tier, ..)` forms are in `x86::reduce` and
-//! `aarch64::reduce` (built in `x86/calculus.rs`, `aarch64/calculus.rs`) and
-//! give the same bits. Polynomial evaluation uses `crate::poly`'s run-time
+//! versions with `_with(tier, ..)` forms are in `x86::reduce`,
+//! `aarch64::reduce`, `wasm::reduce` (built in `<arch>/calculus.rs`),
+//! `aarch32::calculus` and `powerpc::calculus`, and give the same bits. Polynomial evaluation uses `crate::poly`'s run-time
 //! Horner forms (`horner_dyn`, `horner_dyn_d`), so the public functions live
 //! here rather than next to the crate-internal macro.
 //!
@@ -22,7 +22,10 @@
 //! derivative from `horner_dyn_d` obeys the same kind of bound with `n^2`.
 //! Integration sums are bit-identical on every tier (fixed 16-lane order, see
 //! `integrate.rs`), plain within `(n/16 + 16) u sum |y|` (times `h`),
-//! compensated within about `2u |S|`.
+//! compensated within about `2u |S|`. The cumulative trapezoid adds in one
+//! fixed blocked order (16-element Hillis-Steele tree plus a carry, see
+//! `integrate.rs`): bit-identical on every tier, `out[i]` within
+//! `(i/16 + 5) u sum |d|` plain.
 //!
 //! ```
 //! use miraculix::calculus::{self, Summation};
@@ -41,7 +44,6 @@ pub(crate) mod integrate;
 mod polynomial;
 pub(crate) mod slices;
 
-pub use integrate::{cumulative_trapezoid_f32, cumulative_trapezoid_f64};
 pub use polynomial::{
     poly_derivative_f32, poly_derivative_f64, poly_integral_f32, poly_integral_f64,
 };
@@ -58,7 +60,9 @@ pub enum Summation {
     Compensated,
 }
 
-/// The portable "tier": the scalar kernels.
+/// The portable "tier": the scalar kernels. On RISC-V and LoongArch these
+/// are the only kernels: TODO(rvv), TODO(lsx), see `riscv/poly.rs` and
+/// `loongarch/poly.rs` for what a vector tier needs.
 #[derive(Debug, Clone, Copy)]
 struct Portable;
 
@@ -94,23 +98,34 @@ fn sums<T: crate::lanes::Elem, const COMP: bool>(_: Portable, a: &[T]) -> integr
     integrate::sums_scalar::<T, COMP>(a)
 }
 
+fn cumulative<T: crate::lanes::Elem, const COMP: bool>(
+    _: Portable,
+    y: &[T],
+    h: f64,
+    out: &mut [T],
+) {
+    integrate::cumulative_scalar::<T, COMP>(y, h, out);
+}
+
 mod portable {
-    use super::{Portable, poly32, poly64, sums};
+    use super::{Portable, cumulative, poly32, poly64, sums};
     slices::calculus_api!(
         tier = Portable,
         best = Portable,
         poly64 = poly64,
         poly32 = poly32,
         sums = sums,
+        cumulative = cumulative,
         fused_tiers = "software `fma` here"
     );
     use super::slices;
 }
 
 pub use portable::{
-    poly_eval_deriv_f32, poly_eval_deriv_f32_fma, poly_eval_deriv_f64, poly_eval_deriv_f64_fma,
-    poly_eval_f32, poly_eval_f32_fma, poly_eval_f64, poly_eval_f64_fma, simpson_f32, simpson_f64,
-    trapezoid_f32, trapezoid_f64,
+    cumulative_trapezoid_f32, cumulative_trapezoid_f64, poly_eval_deriv_f32,
+    poly_eval_deriv_f32_fma, poly_eval_deriv_f64, poly_eval_deriv_f64_fma, poly_eval_f32,
+    poly_eval_f32_fma, poly_eval_f64, poly_eval_f64_fma, simpson_f32, simpson_f64, trapezoid_f32,
+    trapezoid_f64,
 };
 
 #[cfg(test)]

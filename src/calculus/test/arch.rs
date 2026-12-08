@@ -70,7 +70,19 @@ macro_rules! calculus_arch_tests {
                     let h = 0.37;
                     let (wt, ws) = (port::trapezoid_f64(&y, h, sum), port::simpson_f64(&y, h, sum));
                     let (vt, vs) = (port::trapezoid_f32(&y32, h as f32, sum), port::simpson_f32(&y32, h as f32, sum));
+                    let mut wc = vec![0.0; len];
+                    port::cumulative_trapezoid_f64(&y, h, sum, &mut wc);
+                    let mut vc = vec![0f32; len];
+                    port::cumulative_trapezoid_f32(&y32, h as f32, sum, &mut vc);
                     for t in $tiers {
+                        let mut c = vec![7.0; len];
+                        cumulative_trapezoid_f64_with(t, &y, h, sum, &mut c);
+                        assert_eq!(c.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            wc.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "cumulative {t:?} {len} {sum:?}");
+                        let mut c = vec![7f32; len];
+                        cumulative_trapezoid_f32_with(t, &y32, h as f32, sum, &mut c);
+                        assert_eq!(c.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            vc.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "cumulative f32 {t:?} {len} {sum:?}");
                         assert_eq!(trapezoid_f64_with(t, &y, h, sum).to_bits(), wt.to_bits(), "{t:?} {len} {sum:?}");
                         assert_eq!(simpson_f64_with(t, &y, h, sum).to_bits(), ws.to_bits(), "{t:?} {len} {sum:?}");
                         assert_eq!(trapezoid_f32_with(t, &y32, h as f32, sum).to_bits(), vt.to_bits());
@@ -81,12 +93,14 @@ macro_rules! calculus_arch_tests {
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "poly_eval_f64: lengths")]
         fn calculus_poly_eval_panics_on_length_mismatch() {
             poly_eval_f64(&[1.0], &[1.0; 4], &mut [0.0; 3]);
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "poly_eval_deriv_f32_fma: lengths")]
         fn calculus_poly_eval_deriv_panics_on_length_mismatch() {
             poly_eval_deriv_f32_fma(&[1.0], &[1.0; 4], &mut [0.0; 4], &mut [0.0; 5]);
@@ -115,6 +129,17 @@ macro_rules! calculus_arch_tests {
                 }
                 t0.elapsed().as_secs_f64() * 1e9 / (n * reps) as f64
             };
+            // The former sequential cumulative loop, for comparison.
+            let seq = time(&mut || {
+                let x = black_box(&x);
+                let (mut acc, half) = (0.0, 0.05);
+                o[0] = 0.0;
+                for i in 1..x.len() {
+                    acc += half * (x[i - 1] + x[i]);
+                    o[i] = acc;
+                }
+            });
+            eprintln!("sequential cumulative loop (the old order) f64 {seq:.3} ns/elem");
             for t in $tiers {
                 let a = time(&mut || poly_eval_f64_with(t, &c, black_box(&x), &mut o));
                 let b = time(&mut || poly_eval_f64_fma_with(t, &c, black_box(&x), &mut o));
@@ -123,9 +148,13 @@ macro_rules! calculus_arch_tests {
                 let g = time(&mut || { black_box(trapezoid_f64_with(t, black_box(&x), 0.1, Summation::Plain)); });
                 let h = time(&mut || { black_box(trapezoid_f64_with(t, black_box(&x), 0.1, Summation::Compensated)); });
                 let k = time(&mut || { black_box(trapezoid_f32_with(t, black_box(&x32), 0.1, Summation::Plain)); });
+                let m = time(&mut || cumulative_trapezoid_f64_with(t, black_box(&x), 0.1, Summation::Plain, &mut o));
+                let q = time(&mut || cumulative_trapezoid_f64_with(t, black_box(&x), 0.1, Summation::Compensated, &mut o));
+                let w = time(&mut || cumulative_trapezoid_f32_with(t, black_box(&x32), 0.1, Summation::Plain, &mut o32));
                 eprintln!(
                     "{t:?}: degree-8 poly ns/elem f64 {a:.3}, f64_fma {b:.3}, f32 {e:.3}, f32_fma {f:.3}; \
-                     trapezoid ns/elem f64 {g:.3}, f64 compensated {h:.3}, f32 {k:.3}"
+                     trapezoid ns/elem f64 {g:.3}, f64 compensated {h:.3}, f32 {k:.3}; \
+                     cumulative f64 {m:.3}, compensated {q:.3}, f32 {w:.3}"
                 );
             }
         }

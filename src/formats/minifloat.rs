@@ -399,11 +399,11 @@ impl MiniFloat {
         assert_eq!(src.len(), dst.len());
         if self == MiniFloat::Bf16 {
             #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-            if overflow == Overflow::Special {
-                if let Some(t) = crate::riscv::ops::zvfbf::Zvfbfmin::detect() {
-                    t.cvt_f32_to_bf16_slice(src, dst);
-                    return;
-                }
+            if overflow == Overflow::Special
+                && let Some(t) = crate::riscv::ops::zvfbf::Zvfbfmin::detect()
+            {
+                t.cvt_f32_to_bf16_slice(src, dst);
+                return;
             }
             #[cfg(target_arch = "powerpc64")]
             if overflow == Overflow::Special

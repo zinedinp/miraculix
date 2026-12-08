@@ -1,4 +1,4 @@
-//! RISC-V base ISA (M/A/F/D/C/V). Auxv or compile-time cfg. [`hwcap`] restates
+//! RISC-V base ISA (M/A/F/D/C/V). Auxv or compile-time cfg. `hwcap` restates
 //! `COMPAT_HWCAP_ISA_*` (UAPI bit is letter minus `'A'`). No Feature::I (always
 //! implied). `Zvfh` / `Zvfbfmin` / `Zvfbfwma` come from `riscv_hwprobe(2)`
 //! (Linux, Android).
@@ -131,30 +131,29 @@ fn hwprobe_ext0() -> u64 {
 
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
 impl AuxVal {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn read() -> Self {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        // SAFETY: read-only auxv; tag is a libc const.
-        unsafe {
-            return Self {
-                hwcap: libc::getauxval(libc::AT_HWCAP) as Hwcap,
-                ext0: hwprobe_ext0(),
-            };
+        Self {
+            // SAFETY: read-only auxv; tag is a libc const.
+            hwcap: unsafe { libc::getauxval(libc::AT_HWCAP) } as Hwcap,
+            ext0: hwprobe_ext0(),
         }
-        #[cfg(target_os = "freebsd")]
-        {
-            let mut out: libc::c_ulong = 0;
-            // SAFETY: elf_aux_info writes size_of out; FreeBSD 12+.
-            let _ = unsafe {
-                libc::elf_aux_info(
-                    libc::AT_HWCAP,
-                    (&mut out) as *mut libc::c_ulong as *mut libc::c_void,
-                    core::mem::size_of::<libc::c_ulong>() as libc::c_int,
-                )
-            };
-            Self {
-                hwcap: out as Hwcap,
-                ext0: hwprobe_ext0(),
-            }
+    }
+
+    #[cfg(target_os = "freebsd")]
+    fn read() -> Self {
+        let mut out: libc::c_ulong = 0;
+        // SAFETY: elf_aux_info writes size_of out; FreeBSD 12+.
+        let _ = unsafe {
+            libc::elf_aux_info(
+                libc::AT_HWCAP,
+                (&mut out) as *mut libc::c_ulong as *mut libc::c_void,
+                core::mem::size_of::<libc::c_ulong>() as libc::c_int,
+            )
+        };
+        Self {
+            hwcap: out as Hwcap,
+            ext0: hwprobe_ext0(),
         }
     }
 
@@ -181,34 +180,37 @@ pub struct FeatureSet(u128);
 impl FeatureSet {
     /// Host via auxv, or compile-time cfg (bare-metal/other).
     pub fn detect() -> Self {
-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
-        {
-            let aux = AuxVal::read();
-            let mut set = 0u128;
-            for &feature in Feature::ALL {
-                if aux.supports(feature) {
-                    set |= 1 << feature.bit();
-                }
+        Self::host()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    fn host() -> Self {
+        let aux = AuxVal::read();
+        let mut set = 0u128;
+        for &feature in Feature::ALL {
+            if aux.supports(feature) {
+                set |= 1 << feature.bit();
             }
-            return Self(set);
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
-        {
-            // Many none-elf targets enable m/a/f/d/c in the base ISA string without
-            // exposing every letter as target_feature; assume gc floor when no
-            // letter fired but we are on a typical imac/gc-style target.
-            let set = Self::compile_time();
-            if set.0 == 0 {
-                return Self(
-                    1 << Feature::M.bit()
-                        | 1 << Feature::A.bit()
-                        | 1 << Feature::F.bit()
-                        | 1 << Feature::D.bit()
-                        | 1 << Feature::C.bit(),
-                );
-            }
-            set
+        Self(set)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
+    fn host() -> Self {
+        // Many none-elf targets enable m/a/f/d/c in the base ISA string without
+        // exposing every letter as target_feature; assume gc floor when no
+        // letter fired but we are on a typical imac/gc-style target.
+        let set = Self::compile_time();
+        if set.0 == 0 {
+            return Self(
+                1 << Feature::M.bit()
+                    | 1 << Feature::A.bit()
+                    | 1 << Feature::F.bit()
+                    | 1 << Feature::D.bit()
+                    | 1 << Feature::C.bit(),
+            );
         }
+        set
     }
 
     /// Bits the compile flags guarantee (`-C target-feature`, `target-cpu`).

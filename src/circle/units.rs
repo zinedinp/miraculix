@@ -266,7 +266,9 @@ pub(crate) const UNITS: [UnitK; 5] = {
 /// `r = x - n*step` in `[-step/2, step/2)`, exactly (see the module docs),
 /// with `big` holding `n` in its low mantissa bits like `sincos_reduce!`.
 /// Needs `|x| < lim` of the unit; `step` is a quarter or a full turn.
-/// Evaluates to `(r, big)`.
+/// Evaluates to `(r, big)`. A binding whose `rem_pow2` gives the remainder
+/// in one instruction (AVX-512DQ `vreducepd` for steps 1/4, 1/2 and 1: turns,
+/// half turns, and the turn of `wrap`) skips steps 1 to 3.
 macro_rules! unit_rem {
     ($($b:ident)::+ ; $x:expr, $step:expr, $inv:expr) => {{
         use $($b)::+ as b;
@@ -274,21 +276,28 @@ macro_rules! unit_rem {
         let (step, inv): (f64, f64) = ($step, $inv);
         let magic = b::splat($crate::circle::reduce::MAGIC);
         let big = b::add(b::mul(x, b::splat(inv)), magic);
-        let r = b::sub(x, b::mul(b::sub(big, magic), b::splat(step)));
-        // TODO(avx512dq): `vreducepd` (`_mm512_reduce_pd`, imm8 = M << 4 | rounding)
-        // returns `x - round(x * 2^M) * 2^-M` in one instruction, exactly. Where the
-        // step is a power of two (turns: 0.25 and 1; half turns: 0.5, and 2 after an
-        // exact scaling by 1/2) it replaces the round-and-subtract above; 90, 100,
-        // 360 and 400 are not, so degrees and gon keep it. sin/cos still need `n`
-        // for the quadrant. Use it only if the tests show the same bits as this
-        // path, behind `avx512dq` detection.
-        let up = b::ge(r, b::splat(step * 0.5));
-        let r = b::select(up, b::sub(r, b::splat(step)), r);
-        let big = b::select(up, b::add(big, b::splat(1.0)), big);
-        let down = b::lt(r, b::splat(step * -0.5));
-        let r = b::select(down, b::add(r, b::splat(step)), r);
-        let big = b::select(down, b::sub(big, b::splat(1.0)), big);
-        (r, big)
+        if let Some(r) = b::rem_pow2(x, step) {
+            // `vreducepd` (AVX-512DQ) for a power-of-two step: `x - n*step`
+            // with the same `n` (both round to nearest even, `x * inv` is
+            // exact here), so the same value; only a zero may carry the
+            // other sign, which no caller reads (sin and wrap take a zero's
+            // sign from `x`, cos is `+0`). Ties give `|r| = step/2`, so
+            // only the upper end moves.
+            let up = b::ge(r, b::splat(step * 0.5));
+            (
+                b::select(up, b::sub(r, b::splat(step)), r),
+                b::select(up, b::add(big, b::splat(1.0)), big),
+            )
+        } else {
+            let r = b::sub(x, b::mul(b::sub(big, magic), b::splat(step)));
+            let up = b::ge(r, b::splat(step * 0.5));
+            let r = b::select(up, b::sub(r, b::splat(step)), r);
+            let big = b::select(up, b::add(big, b::splat(1.0)), big);
+            let down = b::lt(r, b::splat(step * -0.5));
+            let r = b::select(down, b::add(r, b::splat(step)), r);
+            let big = b::select(down, b::sub(big, b::splat(1.0)), big);
+            (r, big)
+        }
     }};
 }
 pub(crate) use unit_rem;

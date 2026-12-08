@@ -2,7 +2,7 @@
 //! [`Sha3`].
 //!
 //! These are plain bitwise ops - `EOR3`, `RAX1`, `XAR`, `BCAX` - that
-//! collapse two or three instructions of a Keccak-f[1600] round into one.
+//! collapse two or three instructions of a Keccak-f\[1600\] round into one.
 //! Useful well beyond SHA-3 (`EOR3` is a three-way XOR for any data).
 //! Intrinsics stable since Rust 1.79 (`stdarch_neon_sha3`). LLVM's `sha3`
 //! target feature also covers SHA-512 (see [`super::sha512`]).

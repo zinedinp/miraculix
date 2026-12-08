@@ -20,13 +20,13 @@
 //!
 //! | Your target | Module |
 //! |---|---|
-//! | x86 / x86_64 | [`x86`] |
-//! | aarch64 | [`aarch64`] |
-//! | arm (AArch32) | [`aarch32`] |
-//! | riscv32 / riscv64 | [`riscv`] |
-//! | loongarch32 / loongarch64 | [`loongarch`] |
-//! | powerpc / powerpc64 | [`powerpc`] |
-//! | wasm32 / wasm64 | [`wasm`] (ops and `auto` on wasm32) |
+//! | x86 / x86_64 | `x86` |
+//! | aarch64 | `aarch64` |
+//! | arm (AArch32) | `aarch32` |
+//! | riscv32 / riscv64 | `riscv` |
+//! | loongarch32 / loongarch64 | `loongarch` |
+//! | powerpc / powerpc64 | `powerpc` |
+//! | wasm32 / wasm64 | `wasm` (ops and `auto` on wasm32) |
 //!
 //! ## Three ways to call (x86 example)
 //!
@@ -48,7 +48,7 @@
 //! # }
 //! ```
 //!
-//! Full list: [`x86::auto_up`].
+//! Full list: `x86::auto_up`.
 //!
 //! ### 2. Detect + tokens
 //!
@@ -75,8 +75,8 @@
 //! ### 3. Multi-op kernels
 //!
 //! Wrap a body so several token ops compile inside one `target_feature`
-//! function: [`avx_fn!`], [`avx2_fn!`], [`avx512_fn!`], [`fma_fn!`],
-//! [`aes_fn!`], etc: full catalog in [`x86::fn_macros`].
+//! function: `avx_fn!`, `avx2_fn!`, `avx512_fn!`, `fma_fn!`,
+//! `aes_fn!`, etc: full catalog in `x86::fn_macros`.
 //!
 //! ## Detect API (every arch)
 //!
@@ -97,11 +97,22 @@
 //! kernel macros, cross-architecture differences, and one page per platform.
 
 #![cfg_attr(not(test), no_std)]
+// Each nightly feature only on its own arch: elsewhere the stdarch feature
+// names are unknown (E0635), which broke `--all-features`.
 #![cfg_attr(
-    feature = "nightly-altivec",
+    all(
+        feature = "nightly-altivec",
+        any(target_arch = "powerpc", target_arch = "powerpc64")
+    ),
     feature(stdarch_powerpc, powerpc_target_feature)
 )]
-#![cfg_attr(feature = "nightly-rtm", feature(stdarch_x86_rtm, rtm_target_feature))]
+#![cfg_attr(
+    all(
+        feature = "nightly-rtm",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ),
+    feature(stdarch_x86_rtm, rtm_target_feature)
+)]
 #![cfg_attr(
     all(feature = "nightly-arm-neon", target_arch = "arm"),
     feature(
@@ -142,19 +153,12 @@
 #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
 mod level_cache;
 
-/// Polynomial evaluation shared by the scalar path and every SIMD binding
-/// (`<arch>::poly`). Crate-internal: see `poly.rs` for why it is not public.
 mod poly;
 
-/// Slice <-> lane helpers for the SIMD slice kernels.
 mod lanes;
 
-/// Circle functions: angle units and π constants, sin / cos / wrap on slices
-/// (portable; the SIMD versions are in `x86::reduce` and `aarch64::reduce`).
 pub mod circle;
 
-/// Calculus kernels on slices: polynomial values and derivatives, coefficient
-/// differentiation / integration, trapezoid and Simpson integrals.
 pub mod calculus;
 
 #[cfg(any(
@@ -168,31 +172,23 @@ pub mod calculus;
 ))]
 mod reduce_common;
 
-/// Matrix-engine number formats (FP8, MX, NVFP4, TF32, packed INT1/2/4) on the CPU.
 pub mod formats;
 
-/// Scalar casts with their rounding and overflow in the name (`nearest_as`, `saturating_as`, ...).
 pub mod cast;
 
-/// Copies into and out of write-combining memory (PCIe BARs of accelerator cards).
 pub mod mmio;
 
-/// Cache sizes (L1d, L1i, L2, L3) per core class, detected once like the SIMD features.
 pub mod cache;
 
-/// Cache prefetch hints (read, write, instruction) on every architecture that has them.
 pub mod prefetch;
 
-/// x86 / x86_64: detect tiers and features, auto slice ops, tokens, kernel macros.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub mod x86;
 
-/// AArch64: NEON / SVE / SME detect, Neon token ops, auto slice ops.
 // AArch64: getauxval / elf_aux_info / sysctl / PF / bare compile-time.
 #[cfg(target_arch = "aarch64")]
 pub mod aarch64;
 
-/// Neon wrapper DSL and token macro shared by aarch64 and aarch32.
 // On arm only with the `v7` baseline, like the Neon op files that use it.
 #[cfg(any(
     target_arch = "aarch64",
@@ -204,23 +200,18 @@ pub mod aarch64;
 ))]
 mod arm_shared;
 
-/// AArch32: VFP / NEON detect.
 // AArch32: auxv or bare compile-time. Windows CE: no rustc target (TODO).
 #[cfg(target_arch = "arm")]
 pub mod aarch32;
 
-/// RISC-V: base + vector detect.
 // RISC-V: auxv or bare compile-time.
 #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub mod riscv;
 
-/// LoongArch: LSX / LASX detect.
 // LoongArch: Linux LSX/LASX auxv; bare compile-time.
 #[cfg(any(target_arch = "loongarch32", target_arch = "loongarch64"))]
 pub mod loongarch;
 
-/// PowerPC: consoles (paired singles, Cell, VMX128), G4/G5 AltiVec and
-/// OpenPOWER / IBM POWER detection, with stable-`asm!` kernels and `auto`.
 #[cfg(any(target_arch = "powerpc", target_arch = "powerpc64"))]
 pub mod powerpc;
 
@@ -234,7 +225,5 @@ mod powerpc_encode_host_tests;
 #[path = "powerpc/pvr.rs"]
 mod powerpc_pvr_host_tests;
 
-/// WebAssembly: simd128 / relaxed-simd from `cfg` or runtime flags; ops and
-/// `auto` on wasm32.
 #[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
 pub mod wasm;

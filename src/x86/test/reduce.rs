@@ -4,6 +4,31 @@ fn tiers() -> Vec<Tier> {
     available_tiers().into_iter().flatten().collect()
 }
 
+/// `tier_of` on made-up feature sets: the AVX-512-at-256-bit tier sits
+/// between AVX2 + FMA and AVX-512, and only the permission picks it.
+#[test]
+fn tier_order_with_the_ymm_tier() {
+    let avx2 = FeatureSet::default()
+        .with(Feature::Sse2)
+        .with(Feature::Avx)
+        .with(Feature::Avx2)
+        .with(Feature::Fma);
+    let full = avx2
+        .with(Feature::Avx512f)
+        .with(Feature::Avx512vl)
+        .with(Feature::Avx512dq);
+    let capped = full.without_512();
+    assert_eq!(tier_of(full, None).0, TierKind::Avx512);
+    assert_eq!(tier_of(capped, Some(full)).0, TierKind::Avx512Ymm);
+    assert_eq!(tier_of(capped, None).0, TierKind::Avx2Fma);
+    let no_dq = avx2.with(Feature::Avx512f).with(Feature::Avx512vl);
+    assert_eq!(
+        tier_of(no_dq.without_512(), Some(no_dq)).0,
+        TierKind::Avx2Fma
+    );
+    assert!(!ymm_tier_ok(avx2) && ymm_tier_ok(full) && !ymm_tier_ok(no_dq));
+}
+
 fn rng(seed: u64) -> impl FnMut() -> u64 {
     let mut s = seed | 1;
     move || {

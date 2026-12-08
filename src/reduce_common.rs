@@ -70,13 +70,15 @@ pub(crate) const EXP_LO: f32 = -87.336_55;
 pub(crate) const LOG2E: f32 = core::f32::consts::LOG2_E;
 pub(crate) const LN2_HI: f32 = 0.693_359_4;
 pub(crate) const LN2_LO: f32 = -2.121_944_4e-4;
+/// Cephes `expf` polynomial (the decimal values in the comments; bits
+/// spelled out so the constants are exactly the ones every kernel uses).
 pub(crate) const P: [f32; 6] = [
-    1.987_569_15e-4,
-    1.398_199_950_7e-3,
-    8.333_451_907_3e-3,
-    4.166_579_589_4e-2,
-    1.666_666_545_9e-1,
-    5.000_000_120_1e-1,
+    f32::from_bits(0x3950_6967), // 1.987_569_15e-4
+    f32::from_bits(0x3AB7_43CE), // 1.398_199_950_7e-3
+    f32::from_bits(0x3C08_8908), // 8.333_451_907_3e-3
+    f32::from_bits(0x3D2A_A9C1), // 4.166_579_589_4e-2
+    f32::from_bits(0x3E2A_AAAA), // 1.666_666_545_9e-1
+    f32::from_bits(0x3F00_0000), // 5.000_000_120_1e-1
 ];
 
 pub(crate) fn exp_scalar(x: f32) -> f32 {
@@ -159,7 +161,7 @@ pub(crate) fn logsumexp_with(
     sum: impl Fn(&[f32]) -> f32,
 ) -> f32 {
     let m = max(a);
-    if m == f32::NEG_INFINITY || m == f32::INFINITY {
+    if m.is_infinite() {
         // All -inf / empty -> -inf; a +inf element -> +inf (NaN stays NaN if any).
         return if a.iter().any(|x| x.is_nan()) {
             f32::NAN

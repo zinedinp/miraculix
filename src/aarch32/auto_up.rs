@@ -3,7 +3,7 @@
 //! Elementwise slice work without picking a token by hand. Each fn uses
 //! [`super::detect_features`] (cached), picks the best token, and falls
 //! back to scalar. Pure scalar lives in private `auto_down`. Also as
-//! [`super::auto`] (alias; same naming as [`crate::x86::auto_up`]).
+//! [`super::auto`] (alias; same naming as `crate::x86::auto_up`).
 //!
 //! ```
 //! # #[cfg(all(target_arch = "arm", feature = "nightly-arm-neon"))] {

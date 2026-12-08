@@ -726,10 +726,14 @@ fn portable_slices_match_the_scalar_path_and_panic_on_mismatch() {
             (ws.to_bits(), wc.to_bits(), ws.to_bits())
         );
     }
-    let r = std::panic::catch_unwind(|| {
-        super::sin_cos_f64(&[1.0; 4], Angle::Radians, &mut [0.0; 4], &mut [0.0; 3])
-    });
-    assert!(r.is_err());
-    let r = std::panic::catch_unwind(|| super::cos_f32(&[1.0; 4], Angle::Radians, &mut [0.0; 5]));
-    assert!(r.is_err());
+    #[cfg(panic = "unwind")]
+    {
+        let r = std::panic::catch_unwind(|| {
+            super::sin_cos_f64(&[1.0; 4], Angle::Radians, &mut [0.0; 4], &mut [0.0; 3])
+        });
+        assert!(r.is_err());
+        let r =
+            std::panic::catch_unwind(|| super::cos_f32(&[1.0; 4], Angle::Radians, &mut [0.0; 5]));
+        assert!(r.is_err());
+    }
 }

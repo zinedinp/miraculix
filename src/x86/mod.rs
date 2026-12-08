@@ -67,33 +67,30 @@ pub(crate) use core::arch::x86_64 as arch;
 use features::CachedFeatureSet;
 
 mod auto_down;
-/// Ready-made elementwise slice ops: pick the best SIMD tier automatically.
 pub mod auto_up;
+mod auto_ymm;
 /// Short alias for [`auto_up`] (same module). Prefer the `auto_up` name in new code.
 pub use auto_up as auto;
-/// ISA feature enum and bitset ([`Feature`], [`FeatureSet`]).
 pub mod bundles;
 pub mod features;
-/// `avx_fn!` / `avx2_fn!` / ... trampolines for multi-op kernels.
 pub mod fn_macros;
-/// Token-gated ops (SSE, AVX, AVX-512, ...), fixed-width and slice methods.
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 pub(crate) mod poly;
 
-/// Circle-function kernels (sin, cos, wrap) behind `reduce::sin_f64` & co.
 mod circle;
+mod softfma;
 
-/// Calculus kernels (polynomials, integration sums) behind `reduce::poly_eval_f64` & co.
 mod calculus;
 pub mod reduce;
-/// Compile-time shortpath and optional startup verify.
 pub mod shortpath;
-/// Coarse [`GenericLevel`] V1..V4 and [`Avx10`] helpers.
 pub mod tiers;
+pub mod width;
 
 pub use features::{Feature, FeatureSet};
 pub use tiers::{Avx10, GenericLevel};
+pub use width::{
+    VectorWidth, allows_512, avx512_at_256, dispatch_features, set_vector_width, vector_width,
+};
 
 static CACHED_LEVEL: CachedU8 = CachedU8::new();
 static CACHED_FEATURES: CachedFeatureSet = CachedFeatureSet::new();

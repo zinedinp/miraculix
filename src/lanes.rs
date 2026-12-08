@@ -18,10 +18,14 @@ use crate::cast::Cast;
 /// An element type computed in `f64` lanes: `f64`, or `f32` widened on load
 /// and rounded once on store.
 pub(crate) trait Elem: Copy {
+    /// `f32`: the kernels may use the shorter `f32` paths (the result is
+    /// rounded to `f32` anyway).
+    const NARROW: bool;
     fn get(self) -> f64;
     fn put(v: f64) -> Self;
 }
 impl Elem for f64 {
+    const NARROW: bool = false;
     #[inline(always)] // inlined into each `#[target_feature]` kernel
     #[allow(
         clippy::inline_always,
@@ -40,6 +44,7 @@ impl Elem for f64 {
     }
 }
 impl Elem for f32 {
+    const NARROW: bool = true;
     #[inline(always)] // inlined into each `#[target_feature]` kernel
     #[allow(
         clippy::inline_always,
@@ -56,6 +61,17 @@ impl Elem for f32 {
     fn put(v: f64) -> f32 {
         v.nearest_as::<f32>()
     }
+}
+
+/// [`Elem::NARROW`] of the slice's element type (for the slice macros,
+/// which do not name the type).
+#[inline(always)] // inlined into each `#[target_feature]` kernel
+#[allow(
+    clippy::inline_always,
+    reason = "must inline into the target-feature kernels"
+)]
+pub(crate) const fn narrow<T: Elem>(_: &[T]) -> bool {
+    T::NARROW
 }
 
 /// Elements `i..i + n` of `a` in `f64`, padded with zeros to `L`.
@@ -93,6 +109,27 @@ pub(crate) fn put<T: Elem, const L: usize>(out: &mut [T], i: usize, n: usize, v:
         }
     }
 }
+
+/// The slice I/O of a circle lane binding (`trig_slices!`, `wrap_slices!`),
+/// written into the binding with its target feature: `load_part(a, i, n)`
+/// (elements `i..i + n`, `n <= LANES`, zero-padded) and `store_part(out, i,
+/// n, v)` (the first `n` lanes). This default goes through [`chunk`] and
+/// [`put`]; a binding with masked loads and stores (x86 AVX-512) has its own.
+macro_rules! part_io {
+    ($feat:literal) => {
+        #[inline]
+        #[target_feature(enable = $feat)]
+        pub(crate) fn load_part<E: $crate::lanes::Elem>(a: &[E], i: usize, n: usize) -> V {
+            load(&$crate::lanes::chunk::<E, LANES>(a, i, n))
+        }
+        #[inline]
+        #[target_feature(enable = $feat)]
+        pub(crate) fn store_part<E: $crate::lanes::Elem>(out: &mut [E], i: usize, n: usize, v: V) {
+            $crate::lanes::put::<E, LANES>(out, i, n, store(v))
+        }
+    };
+}
+pub(crate) use part_io;
 
 /// Elements `i..i + n` of `a`, padded with `T::default()` to `L` (no
 /// conversion: for kernels that compute in the element type).

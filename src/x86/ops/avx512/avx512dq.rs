@@ -592,7 +592,7 @@ simd_binop_imm_fixed! {
     fixed_fn = range_f64x8, intrinsic_fn = range_f64x8_intrinsic,
     width = 8, elem = f64, vec = __m512d, loadu = _mm512_loadu_pd, storeu = _mm512_storeu_pd,
     intrinsic = _mm512_range_pd,
-    fixed_doc = "`a`/`b` combined per lane, selected by `IMM8`: bits[1:0] pick min/max/abs-min/abs-max, bits[3:2] pick the result's sign (from `a`/from the compare/cleared/set) (`vrangepd`, 512-bit). See the Intel SDM's `RANGE` pseudocode for the full 16-entry `IMM8` table.",
+    fixed_doc = "`a`/`b` combined per lane, selected by `IMM8`: bits\\[1:0\\] pick min/max/abs-min/abs-max, bits\\[3:2\\] pick the result's sign (from `a`/from the compare/cleared/set) (`vrangepd`, 512-bit). See the Intel SDM's `RANGE` pseudocode for the full 16-entry `IMM8` table.",
 }
 
 simd_binop_imm_fixed! {
@@ -630,7 +630,7 @@ simd_unop_imm! {
     fixed_fn = reduce_f64x8, intrinsic_fn = reduce_f64x8_intrinsic,
     width = 8, elem = f64, vec = __m512d, loadu = _mm512_loadu_pd, storeu = _mm512_storeu_pd,
     intrinsic = _mm512_reduce_pd,
-    fixed_doc = "`a - 2^-M * round(2^M * a, mode)` per lane: `IMM8` bits[7:4] give `M` (fraction bits kept), bits[3:0] give the rounding mode (same encoding as `roundpd`'s immediate) (`vreducepd`, 512-bit).",
+    fixed_doc = "`a - 2^-M * round(2^M * a, mode)` per lane: `IMM8` bits\\[7:4\\] give `M` (fraction bits kept), bits\\[3:0\\] give the rounding mode (same encoding as `roundpd`'s immediate) (`vreducepd`, 512-bit).",
 }
 
 simd_unop_imm! {

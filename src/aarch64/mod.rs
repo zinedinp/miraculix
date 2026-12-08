@@ -1,6 +1,6 @@
 //! AArch64 NEON/SVE/SME: [`features`], [`tiers`] [`ArmLevel`], [`shortpath`].
 //! Linux/Android `getauxval`; FreeBSD `elf_aux_info`; bare/other compile-time floor.
-//! macOS [`AppleLevel`]; Windows [`SnapdragonLevel`]. Once-global: [`detect_level`].
+//! macOS `AppleLevel`; Windows `SnapdragonLevel`. Once-global: [`detect_level`].
 
 // ArmLevel path (not Apple/Windows tiers).
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -8,18 +8,11 @@ use crate::level_cache::CachedU8;
 use features::CachedFeatureSet;
 
 pub mod features;
-/// Token-gated Neon / crypto / CRC32 ops. No Cargo feature and no nightly
-/// toolchain needed: `core::arch::aarch64`'s Neon intrinsics are stable
-/// (unlike `core::arch::arm`'s, which gate `aarch32::ops` behind
-/// `nightly-arm-neon`).
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 pub(crate) mod poly;
 
-/// Circle-function kernels (sin, cos, wrap) behind `reduce::sin_f64` & co.
 mod circle;
 
-/// Calculus kernels (polynomials, integration sums) behind `reduce::poly_eval_f64` & co.
 mod calculus;
 pub mod reduce;
 pub mod shortpath;

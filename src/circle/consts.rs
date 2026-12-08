@@ -79,6 +79,17 @@ pub mod f64 {
         f64::from_bits(0x3BA3_198A_2E00_0000),
         f64::from_bits(0x397B_839A_2520_49C1),
     ];
+    /// π/2 in four parts for the Cody-Waite reduction of `f32` arguments
+    /// (computed in `f64`): the first three have at most 24 significant bits,
+    /// so for `|n| < 2^29` every `n * part` is exact and, for an `f32` `x`,
+    /// so are the first two subtractions; the last part carries 53 bits. The
+    /// sum is π/2 to within `5.3e-40`.
+    pub const PIO2_SPLIT24: [f64; 4] = [
+        f64::from_bits(0x3FF9_21FB_6000_0000),
+        f64::from_bits(0xBE67_77A5_C000_0000),
+        f64::from_bits(0xBCDE_E59D_A000_0000),
+        f64::from_bits(0x3B29_8A2E_0370_7345),
+    ];
 }
 
 /// `f32` constants. `X` is correctly rounded; `X + X_LO` is a

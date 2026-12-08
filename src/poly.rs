@@ -350,6 +350,7 @@ scalar_binding!(
 
 pub(crate) mod fma;
 pub(crate) use fma::{split, two_prod_err};
+pub(crate) mod softfma;
 
 /// Scalar `f32` with a software `fma` (correctly rounded, slow): the `fused`
 /// family's portable path on CPUs without an FMA unit.

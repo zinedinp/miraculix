@@ -53,7 +53,7 @@ impl Avx512Bf16 {
     }
 
     /// 16 BF16 bit patterns -> 16 `f32`, exact (BF16 is `f32`'s top 16 bits,
-    /// zero-extended: same value [`bf16_to_f32_scalar`] computes in software)
+    /// zero-extended: same value `bf16_to_f32_scalar` computes in software)
     /// (`vcvtpbh2ps`, 256-bit BF16 source, 512-bit result).
     #[inline]
     pub fn cvtpbh_ps_f32x16(self, a: [u16; 16]) -> [f32; 16] {

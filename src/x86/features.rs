@@ -739,6 +739,37 @@ impl FeatureSet {
     pub(crate) fn with(self, feature: Feature) -> Self {
         Self(self.0 | (1 << feature.bit()))
     }
+
+    /// Without the 512-bit features: every `Avx512*` and `Avx10` (whose
+    /// first version is 512 bit on every part that has it).
+    pub(crate) fn without_512(self) -> Self {
+        const WIDE: [Feature; 19] = [
+            Feature::Avx512f,
+            Feature::Avx512cd,
+            Feature::Avx512dq,
+            Feature::Avx512bw,
+            Feature::Avx512vl,
+            Feature::Avx512er,
+            Feature::Avx512pf,
+            Feature::Avx512ifma,
+            Feature::Avx512vbmi,
+            Feature::Avx5124vnniw,
+            Feature::Avx5124fmaps,
+            Feature::Avx512vbmi2,
+            Feature::Avx512vnni,
+            Feature::Avx512bitalg,
+            Feature::Avx512vpopcntdq,
+            Feature::Avx512bf16,
+            Feature::Avx512vp2intersect,
+            Feature::Avx512fp16,
+            Feature::Avx10,
+        ];
+        let mut bits = self.0;
+        for f in WIDE {
+            bits &= !(1 << f.bit());
+        }
+        Self(bits)
+    }
 }
 
 /// Process-wide cache for one full [`FeatureSet`] probe. Thin wrapper over

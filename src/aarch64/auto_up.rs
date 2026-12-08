@@ -4,7 +4,7 @@
 //! Whole-buffer elementwise work without picking a token by hand. Each fn
 //! checks [`super::detect_features`] (cached), takes the best rung, and falls
 //! to the next. Also reachable as [`super::auto`] (alias), same naming as
-//! [`crate::x86::auto_up`] and `aarch32::auto_up`.
+//! `crate::x86::auto_up` and `aarch32::auto_up`.
 //!
 //! ```
 //! # #[cfg(target_arch = "aarch64")] {

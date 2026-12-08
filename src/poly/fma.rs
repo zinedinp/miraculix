@@ -1,7 +1,8 @@
-//! Correctly rounded fused multiply-add in software (`no_std`, integer
-//! arithmetic), for the `fused` scalar bindings on CPUs without an FMA unit,
-//! plus Dekker's exact product. Slow (tens of nanoseconds per call) but
-//! bit-identical to a hardware FMA: one rounding, to nearest even.
+//! Correctly rounded fused multiply-add in software (`no_std`), for the
+//! `fused` scalar bindings on CPUs without an FMA unit, plus Dekker's exact
+//! product. Float arithmetic with round-to-odd in the usual range, integer
+//! arithmetic outside it; bit-identical to a hardware FMA either way: one
+//! rounding, to nearest even.
 
 use crate::cast::Cast;
 
@@ -22,8 +23,50 @@ pub(crate) const fn split(a: f64) -> (f64, f64) {
     (h, a - h)
 }
 
-/// `a * b + c` rounded once (to nearest even), like a hardware FMA.
+/// `a * b + c` rounded once (to nearest even), like a hardware FMA. In the
+/// range of `poly::softfma` (`2^-450 <= |a|, |b| <= 2^450`, `c = 0` or
+/// `2^-900 <= |c| <= 2^900`) by its float algorithm (Boldo-Melquiond, a few
+/// nanoseconds), elsewhere in integer arithmetic.
+#[inline]
 pub(crate) fn fma_f64(a: f64, b: f64, c: f64) -> f64 {
+    let (aa, ab, ac) = (a.abs(), b.abs(), c.abs());
+    let (lo, hi) = if aa < ab { (aa, ab) } else { (ab, aa) };
+    if lo >= f64::from_bits(0x23D0_0000_0000_0000)
+        && hi <= f64::from_bits(0x5C10_0000_0000_0000)
+        && ac <= f64::from_bits(0x7830_0000_0000_0000)
+        && (ac >= f64::from_bits(0x07B0_0000_0000_0000) || c == 0.0)
+    {
+        fma_in_range(a, b, c)
+    } else {
+        fma_f64_exact(a, b, c)
+    }
+}
+
+/// Boldo-Melquiond (see `poly::softfma`): `a*b = uh + ul`, `c + uh = th +
+/// tl`, `RN(th + RO(tl + ul))`.
+#[inline]
+fn fma_in_range(a: f64, b: f64, c: f64) -> f64 {
+    let p = a * b;
+    let e = two_prod_err(a, b, p);
+    let th = c + p;
+    let bb = th - c;
+    let tl = (c - (th - bb)) + (p - bb);
+    // Round to odd: `s` moves to its odd neighbour towards the exact sum.
+    let s = tl + e;
+    let bb = s - tl;
+    let err = (tl - (s - bb)) + (e - bb);
+    // Branch-free (the branch would be a coin flip): `adj` is 1 where `s`
+    // must move, negated where the move is towards zero.
+    let bits = s.to_bits();
+    let adj = u64::from(err != 0.0) & !bits & 1;
+    let down = u64::from((err < 0.0) != (s < 0.0)).wrapping_neg();
+    th + f64::from_bits(bits.wrapping_add((adj ^ down).wrapping_sub(down)))
+}
+
+/// [`fma_f64`] in integer arithmetic, for every input.
+#[cold]
+#[inline(never)]
+fn fma_f64_exact(a: f64, b: f64, c: f64) -> f64 {
     let (fa, fb) = (a.is_finite(), b.is_finite());
     if !fa || !fb || c.is_nan() {
         // inf * 0, NaN, inf + -inf: the plain expression gets these right.
@@ -151,18 +194,14 @@ pub(crate) fn fma_f32(a: f32, b: f32, c: f32) -> f32 {
     // Two-sum: p + c = s + err exactly.
     let bb = s - p;
     let err = (p - (s - bb)) + (c - bb);
-    let mut bits = s.to_bits();
-    if err != 0.0 && bits & 1 == 0 {
-        // Round to odd: step towards the exact value.
-        if (err > 0.0) == (s > 0.0) {
-            bits += 1;
-        } else {
-            bits -= 1;
-        }
-    }
-    f64::from_bits(bits).nearest_as::<f32>()
+    // Round to odd: step towards the exact value where `s` is even and
+    // inexact (branch-free, as in `fma_in_range`).
+    let bits = s.to_bits();
+    let adj = u64::from(err != 0.0) & !bits & 1;
+    let down = u64::from((err < 0.0) != (s < 0.0)).wrapping_neg();
+    f64::from_bits(bits.wrapping_add((adj ^ down).wrapping_sub(down))).nearest_as::<f32>()
 }
 
 #[cfg(test)]
 #[path = "fma_tests.rs"]
-mod tests;
+pub(crate) mod tests;

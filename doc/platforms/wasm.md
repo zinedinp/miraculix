@@ -30,6 +30,17 @@ instead.
 `warm_up()` and `shortpath::verify_or_panic()` exist for API parity and do
 nothing.
 
+## Circle and calculus (`wasm::reduce`)
+
+`sin_*`, `cos_*`, `sin_cos_*`, `wrap_*` (see
+[modules.md](../modules.md#circle)) and `poly_eval_*`, `trapezoid_*`,
+`simpson_*`, `cumulative_trapezoid_*` (see
+[modules.md](../modules.md#calculus)), each with a `*_with(Option<Simd128>, ..)`
+twin; the default tier is `Simd128::detect()`. Same bits as every other
+target. The unfused family runs on `f64x2` / `f32x4`; the fused family
+(`*_fma`) uses the software `fma` in simd128 lanes (`wasm::softfma`), since
+`relaxed_madd` may or may not fuse. Same gate as `ops`.
+
 ## Module validation
 
 LLVM has no per-function target features on wasm. With the default

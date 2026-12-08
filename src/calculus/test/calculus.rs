@@ -138,10 +138,13 @@ fn coefficient_derivative_and_integral_round_once() {
     let mut none = [0.0; 0];
     poly_derivative_f64(&[], &mut none);
     poly_derivative_f64(&[3.0], &mut none);
-    let r = std::panic::catch_unwind(|| poly_integral_f64(&[1.0], 0.0, &mut [0.0; 1]));
-    assert!(r.is_err());
-    let r = std::panic::catch_unwind(|| poly_derivative_f32(&[1.0, 2.0], &mut [0.0; 2]));
-    assert!(r.is_err());
+    #[cfg(panic = "unwind")]
+    {
+        let r = std::panic::catch_unwind(|| poly_integral_f64(&[1.0], 0.0, &mut [0.0; 1]));
+        assert!(r.is_err());
+        let r = std::panic::catch_unwind(|| poly_derivative_f32(&[1.0, 2.0], &mut [0.0; 2]));
+        assert!(r.is_err());
+    }
 }
 
 fn samples(n: usize, a: f64, b: f64, f: impl Fn(f64) -> f64) -> (Vec<f64>, f64) {
@@ -252,13 +255,59 @@ fn cumulative_trapezoid() {
     assert_eq!(o32, [0.0, 0.5, 1.5]);
     let mut e: [f64; 0] = [];
     cumulative_trapezoid_f64(&[], 1.0, Summation::Plain, &mut e);
-    let r = std::panic::catch_unwind(|| {
-        cumulative_trapezoid_f64(&[1.0, 2.0], 1.0, Summation::Plain, &mut [0.0; 1])
-    });
-    assert!(r.is_err());
+    let mut one = [9.0];
+    cumulative_trapezoid_f64(&[5.0], 1.0, Summation::Compensated, &mut one);
+    assert_eq!(one, [0.0]);
+    #[cfg(panic = "unwind")]
+    {
+        let r = std::panic::catch_unwind(|| {
+            cumulative_trapezoid_f64(&[1.0, 2.0], 1.0, Summation::Plain, &mut [0.0; 1])
+        });
+        assert!(r.is_err());
+    }
+}
+
+/// The blocked order against the old sequential loop and a double-double
+/// reference: plain within `(i/16 + 5) u sum |d|` of the exact running sum
+/// (so within `(i + i/16 + 5) u sum |d|` of the sequential loop),
+/// compensated within `2u |out| + 1e-30 sum |d|`.
+#[test]
+fn cumulative_trapezoid_order_and_bound() {
+    let mut r = rng(77);
+    for len in (0..70).chain([1000, 4099]) {
+        let y: Vec<f64> = (0..len).map(|_| uniform(&mut r, 1e3)).collect();
+        let h = 0.37;
+        let (mut plain, mut comp) = (vec![0.0; len], vec![0.0; len]);
+        cumulative_trapezoid_f64(&y, h, Summation::Plain, &mut plain);
+        cumulative_trapezoid_f64(&y, h, Summation::Compensated, &mut comp);
+        let (mut seq, mut exact, mut abs) = (0.0, (0.0, 0.0), 0.0);
+        let u = f64::EPSILON / 2.0;
+        for i in 0..len {
+            if i > 0 {
+                let d = h * 0.5 * (y[i - 1] + y[i]);
+                seq += d;
+                exact = dd_add(exact, (d, 0.0));
+                abs += d.abs();
+            }
+            let bound = ((i / 16) as f64 + 5.0) * u * abs;
+            assert!(
+                (plain[i] - exact.0).abs() <= bound + u * exact.0.abs(),
+                "{len} {i}"
+            );
+            assert!(
+                (plain[i] - seq).abs() <= bound + i as f64 * u * abs,
+                "{len} {i}"
+            );
+            assert!(
+                (comp[i] - exact.0).abs() <= 2.0 * u * exact.0.abs() + 1e-30 * abs,
+                "{len} {i}"
+            );
+        }
+    }
 }
 
 #[test]
+#[cfg(panic = "unwind")]
 fn length_mismatches_panic() {
     let r = std::panic::catch_unwind(|| poly_eval_f64(&[1.0], &[1.0, 2.0], &mut [0.0; 1]));
     assert!(r.is_err());

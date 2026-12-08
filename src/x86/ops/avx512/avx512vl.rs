@@ -1,5 +1,8 @@
 //! AVX512VL: composed 128/256-bit rungs for eight host extensions.
-//! Each requires its own bit plus `"avx512vl"`. Not wired into `auto`, because the 512-bit token already wins whenever the base AVX-512F bit is present.
+//! Each requires its own bit plus `"avx512vl"`. `auto_up` uses the same
+//! instructions at 256 bit only where 512-bit registers are capped
+//! (`x86::avx512_at_256`), through its own slice kernels; elsewhere the
+//! 512-bit token wins whenever the base AVX-512F bit is present.
 //! This module is for `ops::` callers needing a fixed 128/256-bit width.
 //! `Avx512FVl`'s `rcp14`/`rsqrt14` are fixed-width only
 
@@ -4894,7 +4897,7 @@ impl Avx512Bf16Vl {
     /// 128-bit). Hardware always produces a full 128-bit (8-lane) result -
     /// the instruction has no analog for 4 missing upper `f32` inputs: so
     /// only the low 4 lanes are meaningful; the other 4 are dropped here,
-    /// same pattern as [`super::f16c::F16c`]'s 128-bit `f32_to_f16x4`.
+    /// same pattern as [`F16c`](crate::x86::ops::avx::f16c::F16c)'s 128-bit `f32_to_f16x4`.
     #[inline]
     pub fn cvtneps_pbh_u16x4(self, a: [f32; 4]) -> [u16; 4] {
         unsafe { cvtneps_pbh_u16x4_intrinsic(&a) }

@@ -34,9 +34,10 @@ macro_rules! wrap_eval {
             $crate::circle::wrap::wrap_rad_finish!(b; x, y0, y1, big)
         } else {
             let u: $crate::circle::units::UnitK = $u;
-            // TODO(avx512dq): this is the exact-remainder step; for turns the
-            // step is 1, which `vreducepd` (imm8 = 0 << 4, round to nearest)
-            // does in one instruction with the same bits (see `unit_rem!`).
+            // Turns (step 1) take `vreducepd` where the binding has it (see
+            // `unit_rem!`). Half turns (step 2) do not: `vreducepd` steps
+            // are `2^-M` with `M >= 0`, and halving `x` first is inexact
+            // for subnormals.
             let (r, _) = $crate::circle::units::unit_rem!(b; x, u.q * 4.0, u.inv_q * 0.25);
             b::select(b::eq(r, b::splat(0.0)), b::and_sign(x), r)
         }

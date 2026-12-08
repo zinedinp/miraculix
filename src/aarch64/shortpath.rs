@@ -233,7 +233,7 @@ const COMPILE_TIME_LEVEL: ArmLevel = ArmLevel::V8_0;
 /// told to assume is reported even where the runtime probe cannot see it
 /// (bare-metal, or a HWCAP bit the running kernel does not export).
 ///
-/// Mirrors x86's [`crate::x86::shortpath::compile_time_features`]. Covers every
+/// Mirrors x86's `crate::x86::shortpath::compile_time_features`. Covers every
 /// [`Feature`] an `aarch64::ops` token checks, plus the `v8.x`/`v9.x`
 /// architecture cfgs' mandatory implications - unlike `COMPILE_TIME_LEVEL`
 /// above, which only buckets into [`ArmLevel`].

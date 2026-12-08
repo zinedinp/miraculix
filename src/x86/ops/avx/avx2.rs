@@ -40,8 +40,11 @@ use super::super::macros::{
 // and `lift_proof = Avx512FVl`:
 // still issues 256-bit `avx2` instructions (two independent chains per
 // iteration), `avx512f,avx512vl` only widens the register file/encoding
-// LLVM can pick from. `#[target_feature(enable = ...)]` requires a literal,
-// so this can't be a `const`.
+// LLVM can pick from, and gives the masked tail (`vmovdqu32` with a `k`
+// mask) in place of a scalar loop LLVM would vectorize with `zmm`. `auto_up`
+// runs these where AVX-512 is capped at 256 bit (`x86::avx512_at_256`).
+// `#[target_feature(enable = ...)]` requires a literal, so this can't be a
+// `const`.
 
 /// Proof token: AVX2 available. Zero-sized, `Copy`.
 #[derive(Debug, Clone, Copy)]
@@ -81,7 +84,7 @@ impl Avx2 {
     /// True 32-byte-window `alignr`, forced across the lane boundary that
     /// [`Self::alignr_u8x32`] is locked to (there is no single instruction
     /// for this: `vpalignr` is lane-locked at every width on real x86, see
-    /// that method's doc). Composed from 4 [`Ssse3::alignr_u8x16`] calls (2
+    /// that method's doc). Composed from 4 [`Ssse3::alignr_u8x16`](crate::x86::ops::sse::ssse3::Ssse3::alignr_u8x16) calls (2
     /// used, 2 optimized away at compile time once `IMM8` picks which
     /// 16-byte halves matter) over the conceptual zero-padded array
     /// `[b_lo, b_hi, a_lo, a_hi, 0, 0, ...]`: `out[i] = window[IMM8+i]`
@@ -96,7 +99,7 @@ impl Avx2 {
     /// `vpslldq`: per-128-bit-lane byte shift left by `IMM8`, zero-filled
     /// from each lane's bottom (`IMM8 >= 16` zeroes a lane entirely): lane
     /// 1 never sees lane 0's bytes, same lane-locked shape as
-    /// [`Self::alignr_u8x32`]. Not a per-lane numeric shift ([`simd_shift_imm`]
+    /// [`Self::alignr_u8x32`]. Not a per-lane numeric shift (`simd_shift_imm`
     /// doesn't fit, same reasoning as [`super::super::sse::sse2::Sse2::slli_u8x16`]).
     #[inline]
     pub fn slli_u8x32<const IMM8: i32>(self, a: [u8; 32]) -> [u8; 32] {
@@ -302,6 +305,11 @@ macro_rules! avx2_i32_binop {
 			lifted_fn = $lifted_fn, lift_proof = Avx512FVl,
 			width = 8, elem = i32, vec = __m256i, loadu = _mm256_loadu_si256, storeu = _mm256_storeu_si256,
 			intrinsic = $intrinsic, scalar = $scalar,
+			masked_tail = (
+				crate::x86::arch::_mm256_maskz_loadu_epi32,
+				crate::x86::arch::_mm256_mask_storeu_epi32,
+				crate::x86::arch::__mmask8
+			),
 			lifted_doc = $slice_doc,
 		}
 	};
@@ -324,6 +332,11 @@ macro_rules! avx2_u32_binop {
 			lifted_fn = $lifted_fn, lift_proof = Avx512FVl,
 			width = 8, elem = u32, vec = __m256i, loadu = _mm256_loadu_si256, storeu = _mm256_storeu_si256,
 			intrinsic = $intrinsic, scalar = $scalar,
+			masked_tail = (
+				crate::x86::arch::_mm256_maskz_loadu_epi32,
+				crate::x86::arch::_mm256_mask_storeu_epi32,
+				crate::x86::arch::__mmask8
+			),
 			lifted_doc = $slice_doc,
 		}
 	};
@@ -718,7 +731,7 @@ avx2_i64_binop!(
 );
 
 impl Avx2 {
-    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i64x4`].
+    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i64x4`](Self::cmpgt_i64x4).
     #[inline]
     pub fn cmpgt_u64x4(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         let ai: [i64; 4] = core::array::from_fn(|i| (a[i] ^ 0x8000_0000_0000_0000) as i64);
@@ -747,7 +760,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x4`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x4`](Self::cmpgt_i64x4).
     #[inline]
     pub fn cmplt_i64x4(self, a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
         self.cmpgt_i64x4(b, a)
@@ -761,7 +774,7 @@ impl Avx2 {
         self.cmpgt_i64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x4`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x4`](Self::cmpgt_i64x4).
     #[inline]
     pub fn cmple_i64x4(self, a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
         let gt = self.cmpgt_i64x4(a, b);
@@ -779,7 +792,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x4`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x4`](Self::cmplt_i64x4).
     #[inline]
     pub fn cmpge_i64x4(self, a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
         let lt = self.cmplt_i64x4(a, b);
@@ -797,7 +810,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x4`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x4`](Self::cmpgt_u64x4).
     #[inline]
     pub fn cmplt_u64x4(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         self.cmpgt_u64x4(b, a)
@@ -811,7 +824,7 @@ impl Avx2 {
         self.cmpgt_u64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x4`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x4`](Self::cmpgt_u64x4).
     #[inline]
     pub fn cmple_u64x4(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         let gt = self.cmpgt_u64x4(a, b);
@@ -829,7 +842,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x4`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x4`](Self::cmplt_u64x4).
     #[inline]
     pub fn cmpge_u64x4(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
         let lt = self.cmplt_u64x4(a, b);
@@ -1240,7 +1253,7 @@ avx2_i32_binop!(
 );
 
 impl Avx2 {
-    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i32x8`].
+    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i32x8`](Self::cmpgt_i32x8).
     #[inline]
     pub fn cmpgt_u32x8(self, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
         let ai: [i32; 8] = core::array::from_fn(|i| (a[i] ^ 0x8000_0000) as i32);
@@ -1269,7 +1282,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x8`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x8`](Self::cmpgt_i32x8).
     #[inline]
     pub fn cmplt_i32x8(self, a: [i32; 8], b: [i32; 8]) -> [i32; 8] {
         self.cmpgt_i32x8(b, a)
@@ -1283,7 +1296,7 @@ impl Avx2 {
         self.cmpgt_i32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x8`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x8`](Self::cmpgt_i32x8).
     #[inline]
     pub fn cmple_i32x8(self, a: [i32; 8], b: [i32; 8]) -> [i32; 8] {
         let gt = self.cmpgt_i32x8(a, b);
@@ -1301,7 +1314,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x8`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x8`](Self::cmplt_i32x8).
     #[inline]
     pub fn cmpge_i32x8(self, a: [i32; 8], b: [i32; 8]) -> [i32; 8] {
         let lt = self.cmplt_i32x8(a, b);
@@ -1319,7 +1332,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x8`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x8`](Self::cmpgt_u32x8).
     #[inline]
     pub fn cmplt_u32x8(self, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
         self.cmpgt_u32x8(b, a)
@@ -1333,7 +1346,7 @@ impl Avx2 {
         self.cmpgt_u32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x8`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x8`](Self::cmpgt_u32x8).
     #[inline]
     pub fn cmple_u32x8(self, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
         let gt = self.cmpgt_u32x8(a, b);
@@ -1351,7 +1364,7 @@ impl Avx2 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x8`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x8`](Self::cmplt_u32x8).
     #[inline]
     pub fn cmpge_u32x8(self, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
         let lt = self.cmplt_u32x8(a, b);
@@ -2435,7 +2448,7 @@ avx2_u16_binop!(
 
 // Narrow ordering: signed native; unsigned sign-bit flip; lt/le/ge = swap/NOT of cmpgt.
 impl Avx2 {
-    /// Unsigned greater-than mask. Sign-bit flip + [`cmpgt_i8x32`].
+    /// Unsigned greater-than mask. Sign-bit flip + [`cmpgt_i8x32`](Self::cmpgt_i8x32).
     #[inline]
     pub fn cmpgt_u8x32(self, a: [u8; 32], b: [u8; 32]) -> [u8; 32] {
         let ai: [i8; 32] = core::array::from_fn(|i| (a[i] ^ 0x80) as i8);
@@ -2464,7 +2477,7 @@ impl Avx2 {
         }
     }
 
-    /// Unsigned greater-than mask. Sign-bit flip + [`cmpgt_i16x16`].
+    /// Unsigned greater-than mask. Sign-bit flip + [`cmpgt_i16x16`](Self::cmpgt_i16x16).
     #[inline]
     pub fn cmpgt_u16x16(self, a: [u16; 16], b: [u16; 16]) -> [u16; 16] {
         let ai: [i16; 16] = core::array::from_fn(|i| (a[i] ^ 0x8000) as i16);

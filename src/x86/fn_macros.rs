@@ -65,10 +65,10 @@
 //!
 //! | Macro | Features enabled | First parameter |
 //! |---|---|---|
-//! | [`ssse3_fn!`] | `ssse3` | `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, a bundle |
-//! | [`sse41_fn!`] | `sse2,ssse3,sse4.1` | `Sse41`, `Sse42`, `Avx`, `Avx2`, a bundle |
-//! | [`sse41_f16c_fn!`] | `sse2,ssse3,sse4.1,f16c` | `F16c`, a bundle |
-//! | [`sse42_fn!`] | `sse4.2` | `Sse42`, `Avx`, `Avx2`, a bundle |
+//! | [`ssse3_fn!`](crate::ssse3_fn!) | `ssse3` | `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, a bundle |
+//! | [`sse41_fn!`](crate::sse41_fn!) | `sse2,ssse3,sse4.1` | `Sse41`, `Sse42`, `Avx`, `Avx2`, a bundle |
+//! | [`sse41_f16c_fn!`](crate::sse41_f16c_fn!) | `sse2,ssse3,sse4.1,f16c` | `F16c`, a bundle |
+//! | [`sse42_fn!`](crate::sse42_fn!) | `sse4.2` | `Sse42`, `Avx`, `Avx2`, a bundle |
 //!
 //! Baseline x86-64 already has `sse`/`sse2`, so pure SSE2 multi-op bodies
 //! usually do **not** need a trampoline; the optional-feature rows above do.
@@ -77,14 +77,14 @@
 //!
 //! | Macro | Features enabled | First parameter |
 //! |---|---|---|
-//! | [`avx_fn!`] | `avx` | `Avx`, `Avx2`, `Fma`, `F16c`, a bundle |
-//! | [`f16c_fn!`] | `f16c` | `F16c`, a bundle |
-//! | [`fma_fn!`] | `fma` | `Fma`, a bundle |
-//! | [`avx_fma_fn!`] | `avx,fma` | `Fma`, a bundle |
-//! | [`avx2_fn!`] | `avx2,sse2,ssse3` | `Avx2`, a bundle |
-//! | [`avx2_fma_fn!`] | `avx2,fma,sse2,ssse3` | `(Avx2, Fma)`, a bundle |
-//! | [`avx_v3_fn!`] | V3 SIMD bundle (see below) | `V3`, `V4`, `V4Vbmi` |
-//! | [`avx_vnni_fn!`] | `avxvnni` | `AvxVnni` |
+//! | [`avx_fn!`](crate::avx_fn!) | `avx` | `Avx`, `Avx2`, `Fma`, `F16c`, a bundle |
+//! | [`f16c_fn!`](crate::f16c_fn!) | `f16c` | `F16c`, a bundle |
+//! | [`fma_fn!`](crate::fma_fn!) | `fma` | `Fma`, a bundle |
+//! | [`avx_fma_fn!`](crate::avx_fma_fn!) | `avx,fma` | `Fma`, a bundle |
+//! | [`avx2_fn!`](crate::avx2_fn!) | `avx2,sse2,ssse3` | `Avx2`, a bundle |
+//! | [`avx2_fma_fn!`](crate::avx2_fma_fn!) | `avx2,fma,sse2,ssse3` | `(Avx2, Fma)`, a bundle |
+//! | [`avx_v3_fn!`](crate::avx_v3_fn!) | V3 SIMD bundle (see below) | `V3`, `V4`, `V4Vbmi` |
+//! | [`avx_vnni_fn!`](crate::avx_vnni_fn!) | `avxvnni` | `AvxVnni` |
 //!
 //! `avx_v3_fn!` enables:
 //! `sse3,ssse3,sse4.1,sse4.2,popcnt,avx,avx2,bmi1,bmi2,fma,lzcnt,f16c`
@@ -94,17 +94,17 @@
 //!
 //! | Macro | Features enabled | First parameter |
 //! |---|---|---|
-//! | [`avx512f_fn!`] | `avx512f` | `Avx512f`, `V4`, `V4Vbmi` |
-//! | [`avx512_fn!`] | `avx512f,avx,avx512dq` | `Avx512Dq`, `V4`, `V4Vbmi` |
-//! | [`avx512bw_fn!`] | `avx512f,avx512bw,avx2,sse2,ssse3` | `Avx512Bw`, `V4`, `V4Vbmi` |
-//! | [`avx512vl_fn!`] | `avx512f,avx512vl` | `Avx512FVl`, `V4`, `V4Vbmi` |
-//! | [`avx512vnni_fn!`] | `avx512vnni` | `Avx512Vnni` |
-//! | [`avx512vbmi_fn!`] | `avx512f,avx512bw,avx512vbmi` | `Avx512Vbmi`, `V4Vbmi` |
-//! | [`avx512_v4_vbmi_fn!`] | V4 bundle + `avx512vbmi` | `V4Vbmi` |
-//! | [`avx512vbmi2_fn!`] | `avx512vbmi2` | `Avx512Vbmi2` |
-//! | [`avx512fp16_fn!`] | `avx512fp16` | `Avx512Fp16` |
-//! | [`avx512bf16_fn!`] | `avx512bf16,avx512f` | `Avx512Bf16` |
-//! | [`avx512_v4_fn!`] | full V4 SIMD bundle (see below) | `V4`, `V4Vbmi` |
+//! | [`avx512f_fn!`](crate::avx512f_fn!) | `avx512f` | `Avx512f`, `V4`, `V4Vbmi` |
+//! | [`avx512_fn!`](crate::avx512_fn!) | `avx512f,avx,avx512dq` | `Avx512Dq`, `V4`, `V4Vbmi` |
+//! | [`avx512bw_fn!`](crate::avx512bw_fn!) | `avx512f,avx512bw,avx2,sse2,ssse3` | `Avx512Bw`, `V4`, `V4Vbmi` |
+//! | [`avx512vl_fn!`](crate::avx512vl_fn!) | `avx512f,avx512vl` | `Avx512FVl`, `V4`, `V4Vbmi` |
+//! | [`avx512vnni_fn!`](crate::avx512vnni_fn!) | `avx512vnni` | `Avx512Vnni` |
+//! | [`avx512vbmi_fn!`](crate::avx512vbmi_fn!) | `avx512f,avx512bw,avx512vbmi` | `Avx512Vbmi`, `V4Vbmi` |
+//! | [`avx512_v4_vbmi_fn!`](crate::avx512_v4_vbmi_fn!) | V4 bundle + `avx512vbmi` | `V4Vbmi` |
+//! | [`avx512vbmi2_fn!`](crate::avx512vbmi2_fn!) | `avx512vbmi2` | `Avx512Vbmi2` |
+//! | [`avx512fp16_fn!`](crate::avx512fp16_fn!) | `avx512fp16` | `Avx512Fp16` |
+//! | [`avx512bf16_fn!`](crate::avx512bf16_fn!) | `avx512bf16,avx512f` | `Avx512Bf16` |
+//! | [`avx512_v4_fn!`](crate::avx512_v4_fn!) | full V4 SIMD bundle (see below) | `V4`, `V4Vbmi` |
 //!
 //! `avx512_v4_fn!` enables:
 //! `sse,sse2,fxsr,sse3,ssse3,sse4.1,sse4.2,popcnt,avx,avx2,bmi1,bmi2,fma,lzcnt,avx512f,avx512bw,avx512cd,avx512dq,avx512vl`
@@ -114,15 +114,15 @@
 //!
 //! | Macro | Features enabled | First parameter |
 //! |---|---|---|
-//! | [`aes_fn!`] | `aes` | `Aes` |
-//! | [`pclmulqdq_fn!`] | `pclmulqdq` | `Pclmulqdq` |
-//! | [`aes_pclmul_fn!`] | `aes,pclmulqdq` | `(Aes, Pclmulqdq)` |
-//! | [`sha_fn!`] | `sha` | `Sha` |
-//! | [`gfni_fn!`] | `gfni` | `Gfni` |
-//! | [`gfni_avx_fn!`] | `gfni,avx` | `(Gfni, Avx)` (GFNI exists without AVX, e.g. Tremont) |
-//! | [`gfni512_fn!`] | `gfni,avx512f` | `Gfni512` |
-//! | [`vaes_fn!`] | `vaes` | `Vaes` |
-//! | [`vaes512_fn!`] | `vaes,avx512f` | `Vaes512` |
+//! | [`aes_fn!`](crate::aes_fn!) | `aes` | `Aes` |
+//! | [`pclmulqdq_fn!`](crate::pclmulqdq_fn!) | `pclmulqdq` | `Pclmulqdq` |
+//! | [`aes_pclmul_fn!`](crate::aes_pclmul_fn!) | `aes,pclmulqdq` | `(Aes, Pclmulqdq)` |
+//! | [`sha_fn!`](crate::sha_fn!) | `sha` | `Sha` |
+//! | [`gfni_fn!`](crate::gfni_fn!) | `gfni` | `Gfni` |
+//! | [`gfni_avx_fn!`](crate::gfni_avx_fn!) | `gfni,avx` | `(Gfni, Avx)` (GFNI exists without AVX, e.g. Tremont) |
+//! | [`gfni512_fn!`](crate::gfni512_fn!) | `gfni,avx512f` | `Gfni512` |
+//! | [`vaes_fn!`](crate::vaes_fn!) | `vaes` | `Vaes` |
+//! | [`vaes512_fn!`](crate::vaes512_fn!) | `vaes,avx512f` | `Vaes512` |
 //!
 //! ### Not every token needs its own macro
 //!
@@ -403,7 +403,7 @@ macro_rules! ssse3_fn {
 /// Wrap a body under `sse2`, `ssse3`, and `sse4.1`.
 ///
 /// Hold `Sse2`, `Ssse3`, and `Sse41`. Shuffle/blend networks without
-/// half-float convert; for F16C add-on use [`sse41_f16c_fn!`].
+/// half-float convert; for F16C add-on use [`sse41_f16c_fn!`](crate::sse41_f16c_fn!).
 #[macro_export]
 macro_rules! sse41_fn {
 	($($tt:tt)*) => { $crate::__miraculix_tf_fn! { "sse2,ssse3,sse4.1", $crate::x86::fn_macros::__private::m::Sse41Fn ; $($tt)* } };
@@ -446,7 +446,7 @@ macro_rules! f16c_fn {
 /// Wrap a body under `fma` (FMA3 fused multiply-add).
 ///
 /// Hold an [`crate::x86::ops::avx::fma::Fma`] token. For mixed AVX math
-/// + FMA prefer [`avx_fma_fn!`].
+/// + FMA prefer [`avx_fma_fn!`](crate::avx_fma_fn!).
 #[macro_export]
 macro_rules! fma_fn {
 	($($tt:tt)*) => { $crate::__miraculix_tf_fn! { "fma", $crate::x86::fn_macros::__private::m::FmaFn ; $($tt)* } };
@@ -506,7 +506,7 @@ macro_rules! avx_vnni_fn {
 /// Wrap a body under `avx512f` only.
 ///
 /// Hold an `Avx512f` token. Does **not** enable DQ/BW/VL: use
-/// [`avx512_fn!`], [`avx512bw_fn!`], or [`avx512vl_fn!`] if the body also
+/// [`avx512_fn!`](crate::avx512_fn!), [`avx512bw_fn!`](crate::avx512bw_fn!), or [`avx512vl_fn!`](crate::avx512vl_fn!) if the body also
 /// needs those.
 #[macro_export]
 macro_rules! avx512f_fn {
@@ -653,7 +653,7 @@ macro_rules! sha_fn {
 /// Wrap a body under `gfni` (128-bit GFNI forms).
 ///
 /// Hold a [`crate::x86::ops::other::gfni::Gfni`] token. For 256-bit GFNI
-/// methods that also need AVX, use [`gfni_avx_fn!`].
+/// methods that also need AVX, use [`gfni_avx_fn!`](crate::gfni_avx_fn!).
 #[macro_export]
 macro_rules! gfni_fn {
 	($($tt:tt)*) => { $crate::__miraculix_tf_fn! { "gfni", $crate::x86::fn_macros::__private::m::GfniFn ; $($tt)* } };

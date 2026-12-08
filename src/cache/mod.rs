@@ -726,6 +726,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        all(target_family = "wasm", not(target_feature = "atomics")),
+        ignore = "no threads"
+    )]
     fn concurrent_first_calls_agree() {
         let handles: std::vec::Vec<_> = (0..8).map(|_| std::thread::spawn(|| *detect())).collect();
         let first = *detect();

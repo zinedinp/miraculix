@@ -151,7 +151,7 @@ unit:
 | `HalfTurns` | 2 | 0.5 | IEEE 754-2019 `sinPi` / `cosPi` |
 | `Gon` | 400 | 100 | |
 
-| Functions (`x86::reduce`, `aarch64::reduce`, each also `_with(tier, ..)`; portable ones in `circle`) | |
+| Functions (`x86::reduce`, `aarch64::reduce`, `wasm::reduce`, each also `_with(tier, ..)`; portable ones in `circle`) | |
 |---|---|
 | `sin_f64`, `cos_f64`, `sin_cos_f64`, `sin_f32`, `cos_f32`, `sin_cos_f32` | unfused family |
 | `sin_f64_fma`, ..., `sin_cos_f32_fma` | fused family |
@@ -165,17 +165,24 @@ reduction once per call, not per element.
 ### Two families
 
 - **Unfused** (`sin_f64`, ...): no FMA anywhere; every tier (AVX-512F, AVX2,
-  SSE2, Neon, scalar) runs the same IEEE operations in the same order, so the
+  SSE2, Neon, wasm simd128, scalar) runs the same IEEE operations in the same order, so the
   results are **bit-identical on every CPU**.
 - **Fused** (`sin_f64_fma`, ...): the two kernel polynomials use FMA.
-  AVX-512F, AVX2+FMA and Neon use the hardware; every other tier (and the
-  portable functions) uses a correctly rounded software `fma`
-  (`src/poly/fma.rs`: 128-bit integer product, one round-to-nearest-even;
-  `f32` through an exact `f64` product and round-to-odd), so the fused family
-  is bit-identical everywhere too, just slow (~10x) without an FMA unit. The
-  tests prove the identity by comparing every tier (hardware FMA, software
-  `fma`) with the scalar software path bit for bit, and the software `fma`
-  against `f64::mul_add` on 2M + 4M cases. The fdlibm kernel adds the
+  AVX-512F, AVX2+FMA and Neon use the hardware; every other tier uses a
+  correctly rounded software `fma`, so the fused family is bit-identical
+  everywhere too. In SIMD lanes (SSE2, AVX2 without FMA, wasm simd128;
+  `src/poly/softfma.rs`) it is Boldo-Melquiond's emulation: exact product
+  (Veltkamp split), two-sum with the addend, the low parts added with
+  round-to-odd, one final rounding; a vector with a lane outside
+  `2^-450 <= |a|, |b| <= 2^450`, `c = 0` or `2^-900 <= |c| <= 2^900` (or
+  inf / NaN) goes lane by lane through the scalar `fma` (`src/poly/fma.rs`:
+  the same float algorithm in that range, a 128-bit integer product outside
+  it). `f32` goes through an exact `f64` product and round-to-odd. About
+  15x the unfused cost on SSE2 and 7x on AVX2 (was ~30-150x). The tests
+  prove the identity by comparing every tier with the scalar software path
+  bit for bit, and every software `fma` (scalar and each SIMD binding)
+  against `mul_add` on 2M + 4M edge cases plus 1M in-range and 1M random
+  cases. The fdlibm kernel adds the
   polynomial as a small correction, so fusing rarely changes the result
   (about 6 in 100 000 on `[-π/4, π/4]`) and does not change the error bound.
 
@@ -197,12 +204,17 @@ the unit, Taylor kernel):
 `2^1020`; radians also 1M per range below 2^21 and the Payne-Hanek range
 against `std`.)
 
-`f32`: computed with the `f64` path and rounded once, so the error is at most
-`0.5 + 2^-28` ulp. Exhaustive check over all 2^32 inputs, every unit, both
-families (`cargo test --release -- --ignored f32_exhaustive`, 43 billion
-cases, 7 minutes on 16 threads): maximum 0.5 ulp, and every result equals the
+`f32`: computed in `f64` lanes with a path sized for `f32` arguments
+(`trig_eval_f32!`): a Cody-Waite reduction with π/2 in 24-bit parts
+(`PIO2_SPLIT24`; the first two subtractions exact, no double-double tail),
+for the other units the exact remainder times the unit factor (`r * c_hi +
+r * c_lo`), and the fdlibm polynomials without the tail term; then one
+rounding to `f32`. A few `f64` ulps before that rounding. **Correctly
+rounded**: exhaustive check over all 2^32 inputs, every unit, both families
+(`cargo test --release -- --ignored f32_exhaustive`, 43 billion cases, 5
+minutes on 16 threads): maximum 0.5 ulp, and every result equals the
 reference (`std` for radians, an exact-reduction reference for the other
-units) rounded to `f32`.
+units) rounded to `f32`. About 10-25% faster than the `f64` functions.
 
 Non-radian units reduce **exactly** in their own unit (`r = x - n * quarter`,
 proof in `circle/units.rs`), then convert the small `r` to radians with a
@@ -263,6 +275,7 @@ integers and checks every one.
 | `RAD_TO_GON` | `0x404FD4BBAB8B494C` | `0x3CD1199FD79380F2` | `0x427EA5DD` | `0x35B8B495` |
 | `PIO2_HI`, `PIO2_LO` (fdlibm) | `0x3FF921FB54400000` | `0x3DD0B4611A626331` | | |
 | `PIO2_SPLIT` | 4 parts, ≤ 32 bits each, sum within 7.4e-49 | | 4 parts, ≤ 12 bits, within 2.1e-21 | |
+| `PIO2_SPLIT24` (`f64`, for `f32` arguments) | 3 parts ≤ 24 bits + 1, sum within 5.3e-40 | | | |
 
 Computing a factor in the narrow type is not always the rounded value:
 `180.0 / core::f32::consts::PI` is `0x42652EE0`, one ulp below `RAD_TO_DEG`.
@@ -285,18 +298,20 @@ src/calculus/slices.rs       slice loop and API generator shared by the SIMD mod
 
 | Function | Where | |
 |---|---|---|
-| `poly_eval_f64/f32(c, x, out)`, `_fma` | `calculus`, `x86::reduce`, `aarch64::reduce` (+ `_with`) | `p(x[i])`, Horner, coefficients lowest degree first |
+| `poly_eval_f64/f32(c, x, out)`, `_fma` | `calculus`; `x86::reduce`, `aarch64::reduce`, `wasm::reduce`, `aarch32::calculus`, `powerpc::calculus` (+ `_with`) | `p(x[i])`, Horner, coefficients lowest degree first |
 | `poly_eval_deriv_f64/f32(c, x, p, d)`, `_fma` | same | `p(x[i])` and `p'(x[i])` in one pass |
 | `poly_derivative_f64/f32(c, out)` | `calculus` | `out[k] = (k+1) c[k+1]`, one rounding each |
 | `poly_integral_f64/f32(c, constant, out)` | `calculus` | `out[k+1] = c[k] / (k+1)` (a division, one rounding; no reciprocal table) |
-| `trapezoid_f64/f32(y, h, sum)`, `simpson_f64/f32(y, h, sum)` | `calculus`, `x86::reduce`, `aarch64::reduce` (+ `_with`) | integrals of samples |
-| `cumulative_trapezoid_f64/f32(y, h, sum, out)` | `calculus` | running integral, `out[0] = 0` |
+| `trapezoid_f64/f32(y, h, sum)`, `simpson_f64/f32(y, h, sum)` | same | integrals of samples |
+| `cumulative_trapezoid_f64/f32(y, h, sum, out)` | same | running integral, `out[0] = 0` |
 
 - **Polynomials** use `poly!`'s run-time forms `horner_dyn` / `horner_dyn_d`
   on the same bindings as the math kernels: unfused bit-identical everywhere,
   fused bit-identical everywhere (hardware or software `fma`). Error within
   `2n u Σ|c_k||x|^k` (measured at most 6.8 u·Σ unfused, 3.6 fused at degree
-  ≤ 31). `f32` computes in `f32` lanes. Coefficient differentiation and
+  ≤ 31). `f32` computes in `f32` lanes. The slice loop runs several
+  independent vectors per step (12 for 128-bit vectors and scalar, 8 for
+  256-bit, 4 for 512-bit), so Horner's latency no longer limits it. Coefficient differentiation and
   integration are plain loops: short arrays, nothing to win.
 - **Summation order** is the same on every tier: 16 lanes, element `j` of each
   16-block in lane `j` (AVX-512: 2 vectors of `f64`; AVX: 4; SSE2/Neon: 8;
@@ -309,6 +324,21 @@ src/calculus/slices.rs       slice loop and API generator shared by the SIMD mod
 - **Simpson** with an odd number of intervals (even sample count) uses
   Simpson's 3/8 rule on the last three intervals (still exact for cubics,
   fourth order); one interval is a trapezoid; fewer than two samples give 0.
-- **Cumulative trapezoid** is a sequential prefix sum (portable only): each
-  output depends on the previous one, and a vector scan would add in a
-  tier-dependent order.
+- **Cumulative trapezoid** runs one fixed order on every tier
+  (`cumulative_scan!`): increments `d[i] = (h/2)(y[i-1] + y[i])` in blocks of
+  16; inside a block an inclusive prefix by the Hillis-Steele tree (for
+  `s` = 1, 2, 4, 8: `v[j] += v[j-s]` for `j >= s`, all at once); then
+  `out = carry + v[j]`, the carry being the block's last output; the last
+  block zero-padded. Bit-identical on every tier, vectorized (lane shifts:
+  `shufpd`, `vperm2f128`, `valignq`, `ext`, `i64x2.shuffle`). Error of
+  `out[i]` at most `(i/16 + 5) u Σ_{k≤i}|d_k|` plain (the old sequential
+  loop: `i u Σ|d|`); `Compensated` makes every addition a two-sum and
+  carries the errors (within `2u |out[i]|` in the tests).
+- **ARMv7 Neon and AltiVec** (`aarch32::calculus`, `powerpc::calculus`) run
+  the `f32` polynomials in `f32x4`; their units flush subnormals, so a vector
+  that meets a value below `f32::MIN_POSITIVE` (zero included) is redone in
+  scalar and a subnormal coefficient makes the call scalar: the same bits as
+  everywhere else. They have no `f64` vectors, so `f64` polynomials, the
+  sums, the cumulative trapezoid and all of `circle` (which computes in
+  `f64` lanes, `f32` included) stay scalar there. RISC-V and LoongArch run
+  the portable path (`TODO(rvv)`, `TODO(lsx)` in their `poly.rs`).

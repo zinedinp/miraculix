@@ -35,6 +35,9 @@ pub(crate) fn trig_inputs(n: usize, seed: u64) -> std::vec::Vec<f64> {
         180.0,
         0.25,
         -0.5,
+        0.125,
+        -0.375,
+        1.5,
         200.0,
         4_503_599_627_370_496.0,
         562_949_953_421_312.0,
@@ -45,7 +48,9 @@ pub(crate) fn trig_inputs(n: usize, seed: u64) -> std::vec::Vec<f64> {
             1 => uniform(&mut r, core::f64::consts::FRAC_PI_4),
             2 => uniform(&mut r, 400.0),
             3 => uniform(&mut r, 1e4),
-            4 => (uniform(&mut r, 1e6) * 4.0).round() * 0.25,
+            // Multiples of 1/8: the ties of every power-of-two step
+            // (`vreducepd` in `unit_rem!`) and the exact quarter turns.
+            4 => (uniform(&mut r, 1e6) * 8.0).round() * 0.125,
             5 => log_uniform(&mut r, 21, 1024),
             6 => log_uniform(&mut r, 44, 60),
             _ => log_uniform(&mut r, -1060, 21),
@@ -60,7 +65,7 @@ macro_rules! circle_arch_tests {
         #[test]
         fn circle_trig_is_bit_identical_on_every_tier_and_to_the_scalar_path() {
             use crate::circle::Angle;
-            use crate::circle::scalar::trig1;
+            use crate::circle::scalar::{trig1, trig1_f32};
             use crate::circle::test_arch::trig_inputs;
             for len in (0..34).chain([1000, 4099]) {
                 let a = trig_inputs(len, 11 + len as u64);
@@ -71,8 +76,8 @@ macro_rules! circle_arch_tests {
                         a.iter().map(|&x| trig1::<true>(x, unit)).collect(),
                     ];
                     let want32: [Vec<(f64, f64)>; 2] = [
-                        a32.iter().map(|&x| trig1::<false>(f64::from(x), unit)).collect(),
-                        a32.iter().map(|&x| trig1::<true>(f64::from(x), unit)).collect(),
+                        a32.iter().map(|&x| trig1_f32::<false>(f64::from(x), unit)).collect(),
+                        a32.iter().map(|&x| trig1_f32::<true>(f64::from(x), unit)).collect(),
                     ];
                     for t in $tiers {
                         for fused in [false, true] {
@@ -175,24 +180,28 @@ macro_rules! circle_arch_tests {
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "sin_cos_f64: lengths")]
         fn circle_sin_cos_f64_panics_on_length_mismatch() {
             sin_cos_f64(&[1.0; 4], crate::circle::Angle::Radians, &mut [0.0; 4], &mut [0.0; 3]);
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "sin_cos_f32_fma: lengths")]
         fn circle_sin_cos_f32_fma_panics_on_length_mismatch() {
             sin_cos_f32_fma(&[1.0; 4], crate::circle::Angle::Degrees, &mut [0.0; 3], &mut [0.0; 4]);
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "left == right")]
         fn circle_sin_f64_panics_on_length_mismatch() {
             sin_f64(&[1.0; 4], crate::circle::Angle::Turns, &mut [0.0; 5]);
         }
 
         #[test]
+        #[cfg_attr(not(panic = "unwind"), ignore = "needs unwinding")]
         #[should_panic(expected = "left == right")]
         fn circle_wrap_f32_panics_on_length_mismatch() {
             wrap_f32(&[1.0; 4], crate::circle::Angle::Gon, &mut [0.0; 3]);
@@ -231,7 +240,7 @@ macro_rules! circle_arch_tests {
             });
             eprintln!("|x| < 4000: std f64::sin_cos loop {base:.2} ns/elem");
             for t in $tiers {
-                for unit in [Angle::Radians, Angle::Degrees] {
+                for unit in [Angle::Radians, Angle::Degrees, Angle::Turns, Angle::HalfTurns] {
                     let f64p = time(&mut || sin_cos_f64_with(t, black_box(&a), unit, &mut s, &mut c));
                     let f64f = time(&mut || sin_cos_f64_fma_with(t, black_box(&a), unit, &mut s, &mut c));
                     let f32p = time(&mut || sin_cos_f32_with(t, black_box(&a32), unit, &mut s32, &mut c32));

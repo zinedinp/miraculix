@@ -2,7 +2,8 @@
 //!
 //! Whole-slice operations that return a value or an index: the shape of
 //! sampling over a logit vector. Like [`super::auto_up`], each function picks
-//! AVX-512F, AVX2, AVX or SSE2 from [`super::detect_features`] (cached) and falls
+//! AVX-512F, AVX-512VL at 256 bit, AVX2, AVX or SSE2 from [`best_tier`] (cached
+//! detection, capped by [`super::vector_width`]) and falls
 //! back to portable code (only 32-bit x86 without SSE2 gets there). Also available as [`super::auto`]-style free
 //! functions; names are prefixed `reduce_` where [`super::auto_up`] already
 //! has an elementwise op of the same name.
@@ -82,18 +83,41 @@ pub(super) enum TierKind {
     Avx,
     Avx2,
     Avx2Fma,
+    /// AVX-512 instructions on `ymm` registers only (F, VL, DQ on top of
+    /// AVX2 + FMA): picked where 512-bit registers are not allowed
+    /// ([`super::avx512_at_256`]). Never touches a `zmm` register.
+    Avx512Ymm,
     Avx512,
 }
 
-/// The fastest [`Tier`] this CPU can run (from the cached
-/// [`super::detect_features`]).
+/// The fastest [`Tier`] the automatic dispatchers may pick here: from
+/// [`super::dispatch_features`], so where [`super::vector_width`] keeps
+/// them at 256 bit, the AVX-512-at-256-bit tier ([`super::avx512_at_256`];
+/// AVX-512 F + VL + DQ on `ymm` registers) or else AVX2 + FMA. Every
+/// function without `_with` uses it; pass a tier from [`available_tiers`]
+/// to the `_with` form for 512 bit regardless.
 pub fn best_tier() -> Tier {
-    tier_of(detect_features())
+    tier_of(super::dispatch_features(), super::avx512_at_256())
 }
 
-fn tier_of(f: FeatureSet) -> Tier {
+/// What the AVX-512-at-256-bit tier needs.
+fn ymm_tier_ok(f: FeatureSet) -> bool {
+    f.contains_all(&[
+        Feature::Avx2,
+        Feature::Fma,
+        Feature::Avx512f,
+        Feature::Avx512vl,
+        Feature::Avx512dq,
+    ])
+}
+
+/// `dispatch` has no AVX-512 where 512 bit is capped; `ymm` is
+/// [`super::avx512_at_256`] then.
+fn tier_of(f: FeatureSet, ymm: Option<FeatureSet>) -> Tier {
     Tier(if f.contains(Feature::Avx512f) {
         TierKind::Avx512
+    } else if ymm.is_some_and(ymm_tier_ok) {
+        TierKind::Avx512Ymm
     } else if f.contains(Feature::Avx2) && f.contains(Feature::Fma) {
         TierKind::Avx2Fma
     } else if f.contains(Feature::Avx2) {
@@ -109,7 +133,7 @@ fn tier_of(f: FeatureSet) -> Tier {
 
 /// Every [`Tier`] this CPU can run, slowest first (`None` where the CPU
 /// lacks it). For tests and benchmarks that compare rungs.
-pub fn available_tiers() -> [Option<Tier>; 6] {
+pub fn available_tiers() -> [Option<Tier>; 7] {
     let f = detect_features();
     [
         Some(TierKind::Scalar),
@@ -117,6 +141,7 @@ pub fn available_tiers() -> [Option<Tier>; 6] {
         f.contains(Feature::Avx).then_some(TierKind::Avx),
         f.contains(Feature::Avx2).then_some(TierKind::Avx2),
         (f.contains(Feature::Avx2) && f.contains(Feature::Fma)).then_some(TierKind::Avx2Fma),
+        ymm_tier_ok(f).then_some(TierKind::Avx512Ymm),
         f.contains(Feature::Avx512f).then_some(TierKind::Avx512),
     ]
     .map(|k| k.map(Tier))
@@ -146,7 +171,7 @@ pub fn bf16_to_f32_with(tier: Tier, a: &[u16], out: &mut [f32]) {
         // `available_tiers`, which hand out tiers the CPU has (private
         // field, so it cannot be forged), and slice bounds are respected.
         TierKind::Avx512 => unsafe { bf16_avx512(a, out) },
-        TierKind::Avx2 | TierKind::Avx2Fma => unsafe { bf16_avx2(a, out) },
+        TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe { bf16_avx2(a, out) },
         TierKind::Avx | TierKind::Sse2 => unsafe { bf16_sse2(a, out) },
         TierKind::Scalar => 0,
     };
@@ -222,7 +247,9 @@ pub fn reduce_sum_f32_with(tier: Tier, a: &[f32]) -> f32 {
     let (mut s, done) = match tier.0 {
         // SAFETY: tier chosen from detection; see `bf16_to_f32_with`.
         TierKind::Avx512 => unsafe { sum_avx512(a) },
-        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma => unsafe { sum_avx(a) },
+        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            sum_avx(a)
+        },
         TierKind::Sse2 => unsafe { sum_sse2(a) },
         TierKind::Scalar => (0.0, 0),
     };
@@ -398,7 +425,9 @@ pub fn reduce_max_f32_with(tier: Tier, a: &[f32]) -> f32 {
     let (mut m, done) = match tier.0 {
         // SAFETY: tier chosen from detection; see `bf16_to_f32_with`.
         TierKind::Avx512 => unsafe { max_avx512(a) },
-        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma => unsafe { max_avx(a) },
+        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            max_avx(a)
+        },
         TierKind::Sse2 => unsafe { max_sse2(a) },
         TierKind::Scalar => (f32::NEG_INFINITY, 0),
     };
@@ -415,7 +444,9 @@ pub fn reduce_min_f32_with(tier: Tier, a: &[f32]) -> f32 {
     let (mut m, done) = match tier.0 {
         // SAFETY: as above.
         TierKind::Avx512 => unsafe { min_avx512(a) },
-        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma => unsafe { min_avx(a) },
+        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            min_avx(a)
+        },
         TierKind::Sse2 => unsafe { min_sse2(a) },
         TierKind::Scalar => (f32::INFINITY, 0),
     };
@@ -445,7 +476,9 @@ fn find_first_eq(tier: Tier, a: &[f32], v: f32) -> Option<usize> {
     let done = match tier.0 {
         // SAFETY: as above.
         TierKind::Avx512 => unsafe { find_avx512(a, v) },
-        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma => unsafe { find_avx(a, v) },
+        TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            find_avx(a, v)
+        },
         TierKind::Sse2 => unsafe { find_sse2(a, v) },
         TierKind::Scalar => Ok(0),
     };
@@ -533,7 +566,7 @@ pub fn exp_f32_with(tier: Tier, a: &[f32], out: &mut [f32]) {
     let done = match tier.0 {
         // SAFETY: as above (`Avx2Fma` requires FMA, which `available_tiers` checks).
         TierKind::Avx512 => unsafe { exp_avx512(a, out) },
-        TierKind::Avx2Fma => unsafe { exp_avx2_fma(a, out) },
+        TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe { exp_avx2_fma(a, out) },
         TierKind::Avx | TierKind::Avx2 | TierKind::Sse2 => unsafe { exp_sse2(a, out) },
         TierKind::Scalar => 0,
     };
@@ -686,13 +719,14 @@ crate::circle::slices::circle_api!(
 
 // `poly_eval_f64`, ..., `simpson_f32_with`: written by `calculus_api!` from
 // the kernels in `x86/calculus.rs`.
-use super::calculus::{poly_with_f32, poly_with_f64, sums_with};
+use super::calculus::{cumulative_with, poly_with_f32, poly_with_f64, sums_with};
 crate::calculus::slices::calculus_api!(
     tier = Tier,
     best = best_tier(),
     poly64 = poly_with_f64,
     poly32 = poly_with_f32,
     sums = sums_with,
+    cumulative = cumulative_with,
     fused_tiers = "AVX-512F, or AVX2 + FMA"
 );
 
@@ -715,7 +749,7 @@ pub fn affine_u16_f32_with(tier: Tier, q: &[u16], a: f32, b: f32, out: &mut [f32
     let done = match tier.0 {
         // SAFETY: tier chosen from detection; see `bf16_to_f32_with`.
         TierKind::Avx512 => unsafe { affine_avx512(q, a, b, out) },
-        TierKind::Avx2Fma => unsafe { affine_avx2_fma(q, a, b, out) },
+        TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe { affine_avx2_fma(q, a, b, out) },
         TierKind::Avx2 => unsafe { affine_avx2(q, a, b, out) },
         TierKind::Avx | TierKind::Sse2 => unsafe { affine_sse2(q, a, b, out) },
         TierKind::Scalar => 0,
@@ -808,7 +842,7 @@ pub fn dot_f32_with(tier: Tier, a: &[f32], b: &[f32]) -> f32 {
     let (mut s, done) = match tier.0 {
         // SAFETY: tier chosen from detection; see `bf16_to_f32_with`.
         TierKind::Avx512 => unsafe { dot_avx512(a, b) },
-        TierKind::Avx2Fma => unsafe { dot_avx2_fma(a, b) },
+        TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe { dot_avx2_fma(a, b) },
         TierKind::Avx | TierKind::Avx2 => unsafe { dot_avx(a, b) },
         TierKind::Sse2 => unsafe { dot_sse2(a, b) },
         TierKind::Scalar => (0.0, 0),
@@ -945,7 +979,7 @@ pub fn sliding_dot_f32_with(tier: Tier, signal: &[f32], taps: &[f32], out: &mut 
         // SAFETY: tier chosen from detection; `sliding_check` keeps every
         // window `signal[i..i + taps.len()]` with `i < out.len()` in bounds.
         TierKind::Avx512 => unsafe { sliding_avx512(signal, taps, out) },
-        TierKind::Avx2Fma => unsafe { sliding_avx2_fma(signal, taps, out) },
+        TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe { sliding_avx2_fma(signal, taps, out) },
         TierKind::Avx | TierKind::Avx2 => unsafe { sliding_avx(signal, taps, out) },
         TierKind::Sse2 => unsafe { sliding_sse2(signal, taps, out) },
         TierKind::Scalar => 0,
@@ -1050,7 +1084,9 @@ pub fn lerp_u8_with(tier: Tier, a: &[u8], b: &[u8], num: u16, den: u16, out: &mu
     let done = match tier.0 {
         // SAFETY: tier chosen from detection; `lerp_check` makes the three lengths equal.
         TierKind::Avx512 => unsafe { lerp_avx512(a, b, w, out) },
-        TierKind::Avx2 | TierKind::Avx2Fma => unsafe { lerp_avx2(a, b, w, out) },
+        TierKind::Avx2 | TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            lerp_avx2(a, b, w, out)
+        },
         TierKind::Avx | TierKind::Sse2 => unsafe { lerp_sse2(a, b, w, out) },
         TierKind::Scalar => 0,
     };
@@ -1217,7 +1253,9 @@ pub fn gemm_f32_kernel_with(
     match tier.0 {
         // SAFETY: tier chosen from detection; lengths checked above.
         TierKind::Avx512 => unsafe { gemm_kernel_avx512(kc, a.as_ptr(), b.as_ptr(), acc) },
-        TierKind::Avx2Fma => unsafe { gemm_kernel_avx2_fma(kc, a.as_ptr(), b.as_ptr(), acc) },
+        TierKind::Avx2Fma | TierKind::Avx512Ymm => unsafe {
+            gemm_kernel_avx2_fma(kc, a.as_ptr(), b.as_ptr(), acc)
+        },
         TierKind::Avx | TierKind::Avx2 => unsafe {
             gemm_kernel_avx(kc, a.as_ptr(), b.as_ptr(), acc)
         },
@@ -1369,6 +1407,7 @@ pub fn compress_gt_f32_with(tier: Tier, a: &[f32], threshold: f32, out: &mut [u3
         // SAFETY: as above. The kernels write at most `done` indices plus 16 slack lanes
         // that stay below `a.len() <= out.len()` (see `compress_avx512`).
         TierKind::Avx512 => unsafe { compress_avx512(a, threshold, out) },
+        TierKind::Avx512Ymm => unsafe { compress_ymm(a, threshold, out) },
         TierKind::Avx | TierKind::Avx2 | TierKind::Avx2Fma => unsafe {
             compress_avx(a, threshold, out)
         },
@@ -1400,6 +1439,28 @@ unsafe fn compress_avx512(a: &[f32], thr: f32, out: &mut [u32]) -> (usize, usize
             );
             n += m.count_ones() as usize;
             i += 16;
+        }
+        (n, i)
+    }
+}
+
+/// `compress_avx512` at 256 bit (`vpcompressd ymm`, AVX-512VL).
+#[target_feature(enable = "avx2,avx512f,avx512vl")]
+unsafe fn compress_ymm(a: &[f32], thr: f32, out: &mut [u32]) -> (usize, usize) {
+    unsafe {
+        let t = _mm256_set1_ps(thr);
+        let iota = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        let (mut n, mut i) = (0usize, 0usize);
+        // Writing 8 lanes at out[n..] is in bounds: n <= i and i + 8 <= a.len() <= out.len().
+        while i + 8 <= a.len() {
+            let m = _mm256_cmp_ps_mask::<_CMP_GT_OQ>(_mm256_loadu_ps(a.as_ptr().add(i)), t);
+            let idx = _mm256_add_epi32(iota, _mm256_set1_epi32(i as i32));
+            _mm256_storeu_si256(
+                out.as_mut_ptr().add(n).cast(),
+                _mm256_maskz_compress_epi32(m, idx),
+            );
+            n += m.count_ones() as usize;
+            i += 8;
         }
         (n, i)
     }

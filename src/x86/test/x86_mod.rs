@@ -223,13 +223,15 @@ fn every_available_reduce_tier_runs() {
             "{tier:?}: {got} vs {want}"
         );
     }
-    assert_eq!(
-        super::reduce::available_tiers()
-            .into_iter()
-            .flatten()
-            .last(),
-        Some(super::reduce::best_tier())
-    );
+    let tiers: Vec<_> = super::reduce::available_tiers()
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(tiers.contains(&super::reduce::best_tier()));
+    // The fastest one, unless the width caps it (Skylake-SP under `Auto`).
+    if super::allows_512() || super::avx512_at_256().is_none() {
+        assert_eq!(tiers.last(), Some(&super::reduce::best_tier()));
+    }
 }
 
 /// Compile flags are a floor, not a ceiling: a `target-cpu=x86-64-v2` build

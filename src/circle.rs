@@ -43,6 +43,12 @@ pub(crate) mod wrap;
 
 pub use units::{Angle, convert_f32, convert_f64};
 
+// The portable functions: the scalar path, and the only one on RISC-V,
+// LoongArch, ARMv7 and PowerPC. TODO(rvv), TODO(lsx): a vector tier there
+// needs the bindings and lane ops listed in `riscv/poly.rs` /
+// `loongarch/poly.rs`. ARMv7 Neon and AltiVec have no `f64` vectors, and
+// every circle kernel (the `f32` ones too) computes in `f64` lanes, so
+// those stay scalar.
 macro_rules! portable {
     ($t:ty, $f:literal, $note:literal, $sin:ident, $cos:ident, $sc:ident) => {
         #[doc = concat!("`out[i] = sin(a[i])` in `", stringify!($t), "`, the angle in `unit`; ",

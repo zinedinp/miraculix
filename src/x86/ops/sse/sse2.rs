@@ -65,7 +65,7 @@ impl Sse2 {
 
     /// `pslldq`: whole-register byte shift left by `IMM8`, zero-filled from
     /// the bottom (`IMM8 >= 16` yields all zero). Not a per-lane numeric
-    /// shift ([`simd_shift_imm`] doesn't fit: that macro's scalar-remainder
+    /// shift (`simd_shift_imm` doesn't fit: that macro's scalar-remainder
     /// story assumes elementwise integer semantics; this is a single
     /// whole-vector byte move with no scalar equivalent).
     #[inline]
@@ -75,7 +75,7 @@ impl Sse2 {
 
     /// `psrldq`: whole-register byte shift right by `IMM8`, zero-filled from
     /// the top (`IMM8 >= 16` yields all zero). See [`Self::slli_u8x16`]'s doc
-    /// for why this isn't [`simd_shift_imm`](super::super::macros).
+    /// for why this isn't `simd_shift_imm`.
     #[inline]
     pub fn srli_u8x16<const IMM8: i32>(self, a: [u8; 16]) -> [u8; 16] {
         unsafe { srli_si128::<IMM8>(&a) }
@@ -860,7 +860,7 @@ sse2_i32_binop!(
 );
 
 impl Sse2 {
-    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i32x4`].
+    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i32x4`](Self::cmpgt_i32x4).
     #[inline]
     pub fn cmpgt_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         let ai: [i32; 4] = core::array::from_fn(|i| (a[i] ^ 0x8000_0000) as i32);
@@ -889,7 +889,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x4`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x4`](Self::cmpgt_i32x4).
     #[inline]
     pub fn cmplt_i32x4(self, a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
         self.cmpgt_i32x4(b, a)
@@ -903,7 +903,7 @@ impl Sse2 {
         self.cmpgt_i32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x4`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x4`](Self::cmpgt_i32x4).
     #[inline]
     pub fn cmple_i32x4(self, a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
         let gt = self.cmpgt_i32x4(a, b);
@@ -921,7 +921,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x4`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x4`](Self::cmplt_i32x4).
     #[inline]
     pub fn cmpge_i32x4(self, a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
         let lt = self.cmplt_i32x4(a, b);
@@ -939,7 +939,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x4`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x4`](Self::cmpgt_u32x4).
     #[inline]
     pub fn cmplt_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         self.cmpgt_u32x4(b, a)
@@ -953,7 +953,7 @@ impl Sse2 {
         self.cmpgt_u32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x4`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x4`](Self::cmpgt_u32x4).
     #[inline]
     pub fn cmple_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         let gt = self.cmpgt_u32x4(a, b);
@@ -971,7 +971,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x4`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x4`](Self::cmplt_u32x4).
     #[inline]
     pub fn cmpge_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         let lt = self.cmplt_u32x4(a, b);
@@ -1047,7 +1047,7 @@ impl Sse2 {
         }
     }
 
-    /// Per-lane unsigned min: [`cmpgt_u32x4`] + same bitops as [`min_i32x4`].
+    /// Per-lane unsigned min: [`cmpgt_u32x4`](Self::cmpgt_u32x4) + same bitops as [`min_i32x4`](Self::min_i32x4).
     #[inline]
     pub fn min_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         let gt = self.cmpgt_u32x4(a, b);
@@ -1074,7 +1074,7 @@ impl Sse2 {
         }
     }
 
-    /// Per-lane unsigned max: [`cmpgt_u32x4`] + same bitops as [`max_i32x4`].
+    /// Per-lane unsigned max: [`cmpgt_u32x4`](Self::cmpgt_u32x4) + same bitops as [`max_i32x4`](Self::max_i32x4).
     #[inline]
     pub fn max_u32x4(self, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
         let gt = self.cmpgt_u32x4(a, b);
@@ -1906,7 +1906,7 @@ sse2_u16_binop!(
 
 // Narrow ordering: signed native `pcmpgtb`/`pcmpgtw`; unsigned sign-bit flip; lt/le/ge = swap/NOT.
 impl Sse2 {
-    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i8x16`].
+    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i8x16`](Self::cmpgt_i8x16).
     #[inline]
     pub fn cmpgt_u8x16(self, a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
         let ai: [i8; 16] = core::array::from_fn(|i| (a[i] ^ 0x80) as i8);
@@ -1935,7 +1935,7 @@ impl Sse2 {
         }
     }
 
-    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i16x8`].
+    /// Unsigned greater-than mask (all-1s if `a>b`). Sign-bit flip + [`cmpgt_i16x8`](Self::cmpgt_i16x8).
     #[inline]
     pub fn cmpgt_u16x8(self, a: [u16; 8], b: [u16; 8]) -> [u16; 8] {
         let ai: [i16; 8] = core::array::from_fn(|i| (a[i] ^ 0x8000) as i16);
@@ -1964,7 +1964,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i8x16`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i8x16`](Self::cmpgt_i8x16).
     #[inline]
     pub fn cmplt_i8x16(self, a: [i8; 16], b: [i8; 16]) -> [i8; 16] {
         self.cmpgt_i8x16(b, a)
@@ -1978,7 +1978,7 @@ impl Sse2 {
         self.cmpgt_i8_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i8x16`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i8x16`](Self::cmpgt_i8x16).
     #[inline]
     pub fn cmple_i8x16(self, a: [i8; 16], b: [i8; 16]) -> [i8; 16] {
         let gt = self.cmpgt_i8x16(a, b);
@@ -1996,7 +1996,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i8x16`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i8x16`](Self::cmplt_i8x16).
     #[inline]
     pub fn cmpge_i8x16(self, a: [i8; 16], b: [i8; 16]) -> [i8; 16] {
         let lt = self.cmplt_i8x16(a, b);
@@ -2014,7 +2014,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u8x16`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u8x16`](Self::cmpgt_u8x16).
     #[inline]
     pub fn cmplt_u8x16(self, a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
         self.cmpgt_u8x16(b, a)
@@ -2028,7 +2028,7 @@ impl Sse2 {
         self.cmpgt_u8_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u8x16`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u8x16`](Self::cmpgt_u8x16).
     #[inline]
     pub fn cmple_u8x16(self, a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
         let gt = self.cmpgt_u8x16(a, b);
@@ -2046,7 +2046,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u8x16`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u8x16`](Self::cmplt_u8x16).
     #[inline]
     pub fn cmpge_u8x16(self, a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
         let lt = self.cmplt_u8x16(a, b);
@@ -2064,7 +2064,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i16x8`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i16x8`](Self::cmpgt_i16x8).
     #[inline]
     pub fn cmplt_i16x8(self, a: [i16; 8], b: [i16; 8]) -> [i16; 8] {
         self.cmpgt_i16x8(b, a)
@@ -2078,7 +2078,7 @@ impl Sse2 {
         self.cmpgt_i16_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i16x8`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i16x8`](Self::cmpgt_i16x8).
     #[inline]
     pub fn cmple_i16x8(self, a: [i16; 8], b: [i16; 8]) -> [i16; 8] {
         let gt = self.cmpgt_i16x8(a, b);
@@ -2096,7 +2096,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i16x8`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i16x8`](Self::cmplt_i16x8).
     #[inline]
     pub fn cmpge_i16x8(self, a: [i16; 8], b: [i16; 8]) -> [i16; 8] {
         let lt = self.cmplt_i16x8(a, b);
@@ -2114,7 +2114,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u16x8`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u16x8`](Self::cmpgt_u16x8).
     #[inline]
     pub fn cmplt_u16x8(self, a: [u16; 8], b: [u16; 8]) -> [u16; 8] {
         self.cmpgt_u16x8(b, a)
@@ -2128,7 +2128,7 @@ impl Sse2 {
         self.cmpgt_u16_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u16x8`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u16x8`](Self::cmpgt_u16x8).
     #[inline]
     pub fn cmple_u16x8(self, a: [u16; 8], b: [u16; 8]) -> [u16; 8] {
         let gt = self.cmpgt_u16x8(a, b);
@@ -2146,7 +2146,7 @@ impl Sse2 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u16x8`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u16x8`](Self::cmplt_u16x8).
     #[inline]
     pub fn cmpge_u16x8(self, a: [u16; 8], b: [u16; 8]) -> [u16; 8] {
         let lt = self.cmplt_u16x8(a, b);

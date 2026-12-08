@@ -14,10 +14,11 @@
 use crate::level_cache::CachedU8;
 
 pub mod auto;
+#[cfg(all(feature = "nightly-altivec", target_arch = "powerpc64"))]
+pub mod calculus;
 pub mod class;
 pub mod features;
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 #[cfg(all(feature = "nightly-altivec", target_arch = "powerpc64"))]
 pub(crate) mod poly;
 // The register-level bare-metal probe is only reached with `target_os = "none"`.

@@ -122,7 +122,7 @@ impl Avx10 {
         set.contains(Feature::Avx10)
     }
 
-    /// AVX10 version from leaf `0x24` EBX[7:0], or `None` if `set` lacks AVX10.
+    /// AVX10 version from leaf `0x24` EBX\[7:0\], or `None` if `set` lacks AVX10.
     /// `Some(0)` if the CPU reports AVX10 but no leaf `0x24`.
     ///
     /// Read once and cached for the process (one `CPUID`, which is slow and

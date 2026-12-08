@@ -46,8 +46,8 @@ macro_rules! sincos_reduce {
         let n = b::sub(big, b::splat(k::MAGIC));
         // Exact: `n * PIO2_1` fits 53 bits, and the difference by Sterbenz
         // (`x` is within a factor 2 of `n * PIO2_1` for `n != 0`).
-        // TODO(avx512dq): no `vreducepd` here: pi/2 is not a power of two, so
-        // `x - n*pi/2` needs the split constant whatever the instruction set.
+        // No `vreducepd` here (unlike `unit_rem!`): pi/2 is not a power of
+        // two, so `x - n*pi/2` needs the split constant on every tier.
         let r1 = b::sub(x, b::mul(n, b::splat(k::PIO2_1)));
         // r1 - p2 = r2 + e2 exactly (two-sum).
         let p2 = b::mul(n, b::splat(k::PIO2_2));
@@ -66,6 +66,34 @@ macro_rules! sincos_reduce {
     }};
 }
 pub(crate) use sincos_reduce;
+
+/// [`consts::f64::PIO2_SPLIT24`](super::consts::f64::PIO2_SPLIT24): π/2 for
+/// `f32` arguments.
+pub(crate) const PIO2_24: [f64; 4] = super::consts::f64::PIO2_SPLIT24;
+
+/// Cody-Waite reduction of an `f32` argument `$x` (held in an `f64` lane,
+/// `|x| < MEDIUM_MAX`). Evaluates to `(y, big)`: `x = n * pi/2 + y` with
+/// `y` good to a few `f64` ulps (no tail), `big` as in [`sincos_reduce!`].
+///
+/// `n * PIO2_24[k]` is exact for `k < 3` (24-bit parts, `|n| < 2^21`);
+/// `x - n*P1` is exact by Sterbenz, and the next difference too (both are
+/// multiples of `2^-48` below 2 in magnitude). The third rounds only when
+/// the result is above `2^-20`, the fourth part is below `2^-46`, so `y` is
+/// within about 2 ulps (`2^-52` relative) of `x - n*pi/2` at every `f32`.
+macro_rules! sincos_reduce_f32 {
+    ($($b:ident)::+ ; $x:expr) => {{
+        use $crate::circle::reduce as k;
+        use $($b)::+ as b;
+        let x = $x;
+        let big = b::add(b::mul(x, b::splat(k::INV_PIO2)), b::splat(k::MAGIC));
+        let n = b::sub(big, b::splat(k::MAGIC));
+        let r = b::sub(x, b::mul(n, b::splat(k::PIO2_24[0])));
+        let r = b::sub(r, b::mul(n, b::splat(k::PIO2_24[1])));
+        let r = b::sub(r, b::mul(n, b::splat(k::PIO2_24[2])));
+        (b::sub(r, b::mul(n, b::splat(k::PIO2_24[3]))), big)
+    }};
+}
+pub(crate) use sincos_reduce_f32;
 
 // ------------------------------------------------------------ Payne-Hanek
 

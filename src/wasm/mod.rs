@@ -179,19 +179,36 @@ pub mod features;
 pub mod shortpath;
 pub mod tiers;
 
-/// Token-gated simd128 / relaxed-simd ops. `wasm32` with the `wasm-simd`
-/// feature (default) or `+simd128`.
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-simd", target_feature = "simd128")
+))]
+mod calculus;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-simd", target_feature = "simd128")
+))]
+mod circle;
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "wasm-simd", target_feature = "simd128")
 ))]
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "wasm-simd", target_feature = "simd128")
 ))]
 pub(crate) mod poly;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-simd", target_feature = "simd128")
+))]
+pub mod reduce;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-simd", target_feature = "simd128")
+))]
+mod softfma;
 
 /// Elementwise slice work without picking a token by hand (see [`auto_up`]).
 #[cfg(all(

@@ -314,13 +314,14 @@ crate::circle::slices::circle_api!(
 
 // `poly_eval_f64`, ..., `simpson_f32_with`: written by `calculus_api!` from
 // the kernels in `aarch64/calculus.rs`.
-use super::calculus::{poly_with_f32, poly_with_f64, sums_with};
+use super::calculus::{cumulative_with, poly_with_f32, poly_with_f64, sums_with};
 crate::calculus::slices::calculus_api!(
     tier = Option<Neon>,
     best = hw(),
     poly64 = poly_with_f64,
     poly32 = poly_with_f32,
     sums = sums_with,
+    cumulative = cumulative_with,
     fused_tiers = "Neon `fmla`"
 );
 

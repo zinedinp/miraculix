@@ -102,7 +102,7 @@ impl Sse42 {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x2`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x2`](Self::cmpgt_i64x2).
     #[inline]
     pub fn cmplt_i64x2(self, a: [i64; 2], b: [i64; 2]) -> [i64; 2] {
         self.cmpgt_i64x2(b, a)
@@ -116,7 +116,7 @@ impl Sse42 {
         self.cmpgt_i64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x2`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x2`](Self::cmpgt_i64x2).
     #[inline]
     pub fn cmple_i64x2(self, a: [i64; 2], b: [i64; 2]) -> [i64; 2] {
         let gt = self.cmpgt_i64x2(a, b);
@@ -134,7 +134,7 @@ impl Sse42 {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x2`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x2`](Self::cmplt_i64x2).
     #[inline]
     pub fn cmpge_i64x2(self, a: [i64; 2], b: [i64; 2]) -> [i64; 2] {
         let lt = self.cmplt_i64x2(a, b);
@@ -152,7 +152,7 @@ impl Sse42 {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x2`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x2`](Self::cmpgt_u64x2).
     #[inline]
     pub fn cmplt_u64x2(self, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         self.cmpgt_u64x2(b, a)
@@ -166,7 +166,7 @@ impl Sse42 {
         self.cmpgt_u64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x2`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x2`](Self::cmpgt_u64x2).
     #[inline]
     pub fn cmple_u64x2(self, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         let gt = self.cmpgt_u64x2(a, b);
@@ -184,7 +184,7 @@ impl Sse42 {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x2`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x2`](Self::cmplt_u64x2).
     #[inline]
     pub fn cmpge_u64x2(self, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         let lt = self.cmplt_u64x2(a, b);

@@ -60,7 +60,7 @@ impl Avx512Bw {
     /// `vpslldq`: per-128-bit-lane byte shift left by `IMM8`, zero-filled
     /// from each lane's bottom: same lane-locked shape as AVX2's
     /// [`super::super::avx::avx2::Avx2::slli_u8x32`], just 4 lanes instead
-    /// of 2. Not a per-lane numeric shift ([`simd_shift_imm`] doesn't fit,
+    /// of 2. Not a per-lane numeric shift (`simd_shift_imm` doesn't fit,
     /// same reasoning as [`super::super::sse::sse2::Sse2::slli_u8x16`]).
     #[inline]
     pub fn bslli_u8x64<const IMM8: i32>(self, a: [u8; 64]) -> [u8; 64] {

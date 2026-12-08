@@ -1,8 +1,13 @@
 //! # Auto slice ops
 //!
 //! Elementwise slice work without picking a SIMD tier. Each fn uses
-//! [`super::detect_features`] (not the coarse V1..V4 level), picks the best
-//! path, and falls back to scalar when needed. Lower SSE/scalar rungs live in
+//! [`super::dispatch_features`] (not the coarse V1..V4 level; without
+//! AVX-512 where [`super::vector_width`] keeps it at 256 bit), picks the
+//! best path, and falls back to scalar when needed. Where 512 bit is capped
+//! but the CPU has AVX-512VL ([`super::avx512_at_256`]), the ops with a
+//! better VL form (64-bit `min`/`max`/`abs`/`mullo`/`srav`, unsigned 64-bit
+//! compares, `popcnt_*`, the `wider-bus-lift` ops) run it on `ymm`
+//! registers before falling to AVX2. Lower SSE/scalar rungs live in
 //! private `auto_down`. Also reachable as [`super::auto`] (alias).
 //!
 //! ```
@@ -43,15 +48,31 @@
 /// parameter (they need more than the `Avx2`/etc. token they're an inherent
 /// method on proves), and macro hygiene means `auto_up!` can't bind a name
 /// into `$lifted`'s own scope
+/// The lift runs where AVX-512 is capped at 256 bit ([`super::avx512_at_256`]):
+/// `$features` (from `dispatch_features`) has no AVX-512 there, and where it
+/// has, the `Avx512f` rung above already returned.
 #[cfg(feature = "wider-bus-lift")]
 macro_rules! auto_up {
     ($features:expr, $lifted:expr, $plain:expr) => {{
-        if let Some(proof) = crate::x86::ops::avx512::avx512vl::Avx512FVl::from_features($features)
+        let _ = $features;
+        if let Some(proof) = super::avx512_at_256()
+            .and_then(crate::x86::ops::avx512::avx512vl::Avx512FVl::from_features)
         {
             return ($lifted)(proof);
         }
         return $plain;
     }};
+}
+
+/// The AVX-512-at-256-bit rung (`auto_ymm`, between the `zmm` rung and
+/// AVX2): `$tok` from [`super::avx512_at_256`], so only where 512-bit
+/// registers are capped and the CPU has the VL form.
+macro_rules! ymm_rung {
+    ($tok:ty, $f:ident($($arg:expr),*)) => {
+        if let Some(t) = super::avx512_at_256().and_then(<$tok>::from_features) {
+            return super::auto_ymm::$f(t, $($arg),*);
+        }
+    };
 }
 #[cfg(not(feature = "wider-bus-lift"))]
 macro_rules! auto_up {
@@ -69,7 +90,8 @@ use super::ops::{
     avx512::avx512bw::Avx512Bw, avx512::avx512dq::Avx512Dq, avx512::avx512f::Avx512f,
     avx512::avx512fp16::Avx512Fp16, avx512::avx512fp16::Avx512Fp16Vl,
     avx512::avx512ifma::Avx512Ifma, avx512::avx512ifma::madd52hi_scalar,
-    avx512::avx512ifma::madd52lo_scalar, avx512::avx512vnni::Avx512Vnni,
+    avx512::avx512ifma::madd52lo_scalar, avx512::avx512vl::Avx512DqVl, avx512::avx512vl::Avx512FVl,
+    avx512::avx512vl::Avx512VpopcntdqVl, avx512::avx512vnni::Avx512Vnni,
     avx512::avx512vpopcntdq::Avx512Vpopcntdq, other::popcnt::Popcnt,
 };
 pub use super::reduce::bf16_to_f32;
@@ -88,7 +110,7 @@ macro_rules! auto_binop_up {
         pub fn $fn_name(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
             assert_eq!(a.len(), b.len());
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512f::from_features(features) {
                 return t.$slice_method(a, b, out);
             }
@@ -102,6 +124,26 @@ macro_rules! auto_binop_up {
             super::auto_down::$fn_name(features, a, b, out)
         }
     };
+    ($fn_name:ident, $slice_method:ident, $Elem:ty, $doc:literal, ymm,) => {
+        #[doc = $doc]
+        ///
+        /// # Panics
+        /// `a.len() != b.len() || out.len() != a.len()`.
+        #[inline]
+        pub fn $fn_name(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
+            assert_eq!(a.len(), b.len());
+            assert_eq!(out.len(), a.len());
+            let features = super::dispatch_features();
+            if let Some(t) = Avx512f::from_features(features) {
+                return t.$slice_method(a, b, out);
+            }
+            ymm_rung!(Avx512FVl, $fn_name(a, b, out));
+            if let Some(t) = Avx2::from_features(features) {
+                return t.$slice_method(a, b, out);
+            }
+            super::auto_down::$fn_name(features, a, b, out)
+        }
+    };
     ($fn_name:ident, $slice_method:ident, $Elem:ty, $doc:literal) => {
         #[doc = $doc]
         ///
@@ -111,7 +153,7 @@ macro_rules! auto_binop_up {
         pub fn $fn_name(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
             assert_eq!(a.len(), b.len());
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512f::from_features(features) {
                 return t.$slice_method(a, b, out);
             }
@@ -133,7 +175,7 @@ macro_rules! auto_f32f64_up {
         /// `a.len() != b.len() || out.len() != a.len()`.
         #[inline]
         pub fn $fn_name(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             assert_eq!(a.len(), b.len());
             assert_eq!(out.len(), a.len());
             if let Some(t) = Avx512f::from_features(features) {
@@ -157,7 +199,7 @@ macro_rules! auto_binop_up_bw {
         pub fn $fn_name(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
             assert_eq!(a.len(), b.len());
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512Bw::from_features(features) {
                 return t.$slice_method(a, b, out);
             }
@@ -179,7 +221,7 @@ macro_rules! auto_shift_imm_up {
         #[inline]
         pub fn $fn_name<const IMM: u32>(a: &[$Elem], out: &mut [$Elem]) {
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512f::from_features(features) {
                 return t.$slice_method::<IMM>(a, out);
             }
@@ -667,7 +709,8 @@ auto_binop_up!(
     cmpgt_u64,
     cmpgt_u64_slice,
     u64,
-    "`out[i] = all-1s if a[i]>b[i] else 0` (lane mask). AVX-512F / AVX2 / SSE4.2 / scalar."
+    "`out[i] = all-1s if a[i]>b[i] else 0` (lane mask). AVX-512F / AVX2 / SSE4.2 / scalar. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 auto_binop_up!(
     cmplt_i64,
@@ -679,31 +722,36 @@ auto_binop_up!(
     cmple_i64,
     cmple_i64_slice,
     i64,
-    "`out[i] = all-1s if a[i]<=b[i] else 0` (lane mask). Derived NOT of cmpgt."
+    "`out[i] = all-1s if a[i]<=b[i] else 0` (lane mask). Derived NOT of cmpgt. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 auto_binop_up!(
     cmpge_i64,
     cmpge_i64_slice,
     i64,
-    "`out[i] = all-1s if a[i]>=b[i] else 0` (lane mask). Derived NOT of cmplt."
+    "`out[i] = all-1s if a[i]>=b[i] else 0` (lane mask). Derived NOT of cmplt. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 auto_binop_up!(
     cmplt_u64,
     cmplt_u64_slice,
     u64,
-    "`out[i] = all-1s if a[i]<b[i] else 0` (lane mask). Derived swap of cmpgt."
+    "`out[i] = all-1s if a[i]<b[i] else 0` (lane mask). Derived swap of cmpgt. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 auto_binop_up!(
     cmple_u64,
     cmple_u64_slice,
     u64,
-    "`out[i] = all-1s if a[i]<=b[i] else 0` (lane mask). Derived NOT of cmpgt."
+    "`out[i] = all-1s if a[i]<=b[i] else 0` (lane mask). Derived NOT of cmpgt. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 auto_binop_up!(
     cmpge_u64,
     cmpge_u64_slice,
     u64,
-    "`out[i] = all-1s if a[i]>=b[i] else 0` (lane mask). Derived NOT of cmplt."
+    "`out[i] = all-1s if a[i]>=b[i] else 0` (lane mask). Derived NOT of cmplt. AVX-512VL at 256 bit where 512 bit is capped.",
+    ymm,
 );
 
 /// Const-imm shift, `Avx512Bw` top (i16/u16 family).
@@ -716,7 +764,7 @@ macro_rules! auto_shift_imm_up_bw {
         #[inline]
         pub fn $fn_name<const IMM: u32>(a: &[$Elem], out: &mut [$Elem]) {
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512Bw::from_features(features) {
                 return t.$slice_method::<IMM>(a, out);
             }
@@ -1194,7 +1242,7 @@ pub fn select_i32(a: &[i32], b: &[i32], mask: &[i32], out: &mut [i32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_i32_slice(a, b, mask, out);
     }
@@ -1213,7 +1261,7 @@ pub fn select_u32(a: &[u32], b: &[u32], mask: &[u32], out: &mut [u32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_u32_slice(a, b, mask, out);
     }
@@ -1233,7 +1281,7 @@ pub fn select_f32(a: &[f32], b: &[f32], mask: &[f32], out: &mut [f32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_f32_slice(a, b, mask, out);
     }
@@ -1253,7 +1301,7 @@ pub fn select_i64(a: &[i64], b: &[i64], mask: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_i64_slice(a, b, mask, out);
     }
@@ -1272,7 +1320,7 @@ pub fn select_u64(a: &[u64], b: &[u64], mask: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_u64_slice(a, b, mask, out);
     }
@@ -1292,7 +1340,7 @@ pub fn select_f64(a: &[f64], b: &[f64], mask: &[f64], out: &mut [f64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.select_f64_slice(a, b, mask, out);
     }
@@ -1312,7 +1360,7 @@ pub fn select_i8(a: &[i8], b: &[i8], mask: &[i8], out: &mut [i8]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.select_i8_slice(a, b, mask, out);
     }
@@ -1331,7 +1379,7 @@ pub fn select_u8(a: &[u8], b: &[u8], mask: &[u8], out: &mut [u8]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.select_u8_slice(a, b, mask, out);
     }
@@ -1351,7 +1399,7 @@ pub fn select_i16(a: &[i16], b: &[i16], mask: &[i16], out: &mut [i16]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.select_i16_slice(a, b, mask, out);
     }
@@ -1370,7 +1418,7 @@ pub fn select_u16(a: &[u16], b: &[u16], mask: &[u16], out: &mut [u16]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), mask.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.select_u16_slice(a, b, mask, out);
     }
@@ -1380,7 +1428,8 @@ pub fn select_u16(a: &[u16], b: &[u16], mask: &[u16], out: &mut [u16]) {
     super::auto_down::select_u16(features, a, b, mask, out)
 }
 
-/// `out[i] = min(a[i], b[i])`. Best-tier cascade: AVX-512F -> AVX2 -> SSE4.2 -> scalar.
+/// `out[i] = min(a[i], b[i])`. Best-tier cascade: AVX-512F -> AVX-512VL at 256 bit (where
+/// 512 bit is capped) -> AVX2 -> SSE4.2 -> scalar.
 ///
 /// # Panics
 /// `a.len() != b.len() || out.len() != a.len()`.
@@ -1388,10 +1437,11 @@ pub fn select_u16(a: &[u16], b: &[u16], mask: &[u16], out: &mut [u16]) {
 pub fn min_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.min_i64_slice(a, b, out);
     }
+    ymm_rung!(Avx512FVl, min_i64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.min_i64_slice(a, b, out);
     }
@@ -1406,10 +1456,11 @@ pub fn min_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
 pub fn max_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.max_i64_slice(a, b, out);
     }
+    ymm_rung!(Avx512FVl, max_i64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.max_i64_slice(a, b, out);
     }
@@ -1425,10 +1476,11 @@ pub fn max_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
 pub fn min_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.min_u64_slice(a, b, out);
     }
+    ymm_rung!(Avx512FVl, min_u64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.min_u64_slice(a, b, out);
     }
@@ -1443,17 +1495,19 @@ pub fn min_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
 pub fn max_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.max_u64_slice(a, b, out);
     }
+    ymm_rung!(Avx512FVl, max_u64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.max_u64_slice(a, b, out);
     }
     super::auto_down::max_u64(features, a, b, out)
 }
 
-/// `out[i] = a[i].wrapping_mul(b[i])` (low 64 bits). Cascade: AVX-512DQ -> AVX2 -> SSE2 -> scalar.
+/// `out[i] = a[i].wrapping_mul(b[i])` (low 64 bits). Cascade: AVX-512DQ -> AVX-512DQ + VL at
+/// 256 bit (where 512 bit is capped) -> AVX2 -> SSE2 -> scalar.
 ///
 /// # Panics
 /// `a.len() != b.len() || out.len() != a.len()`.
@@ -1461,17 +1515,19 @@ pub fn max_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
 pub fn mullo_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Dq::from_features(features) {
         return t.mullo_i64_slice(a, b, out);
     }
+    ymm_rung!(Avx512DqVl, mullo_i64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.mullo_i64_slice(a, b, out);
     }
     super::auto_down::mullo_i64(features, a, b, out)
 }
 
-/// `out[i] = a[i].wrapping_mul(b[i])`, low 64 bits: AVX-512DQ -> AVX2 -> SSE2 -> scalar.
+/// `out[i] = a[i].wrapping_mul(b[i])`, low 64 bits: AVX-512DQ -> AVX-512DQ + VL at 256 bit ->
+/// AVX2 -> SSE2 -> scalar.
 /// Same cascade as [`mullo_i64`].
 ///
 /// # Panics
@@ -1480,10 +1536,11 @@ pub fn mullo_i64(a: &[i64], b: &[i64], out: &mut [i64]) {
 pub fn mullo_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Dq::from_features(features) {
         return t.mullo_u64_slice(a, b, out);
     }
+    ymm_rung!(Avx512DqVl, mullo_u64(a, b, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.mullo_u64_slice(a, b, out);
     }
@@ -1497,7 +1554,7 @@ pub fn mullo_u64(a: &[u64], b: &[u64], out: &mut [u64]) {
 #[inline]
 pub fn abs_i32(a: &[i32], out: &mut [i32]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.abs_i32_slice(a, out);
     }
@@ -1507,7 +1564,8 @@ pub fn abs_i32(a: &[i32], out: &mut [i32]) {
     super::auto_down::abs_i32(features, a, out)
 }
 
-/// `out[i] = a[i].wrapping_abs()`: AVX-512F (native `vpabsq`) -> AVX2 -> SSE2 (both
+/// `out[i] = a[i].wrapping_abs()`: AVX-512F (native `vpabsq`; at 256 bit with VL where 512 bit
+/// is capped) -> AVX2 -> SSE2 (both
 /// composed: branchless sign-broadcast, `shuffle`+`srai`) -> scalar. No native 64-bit
 /// arithmetic shift exists below AVX-512, but the composed form reconstructs abs at
 /// every lower tier: not actually tier-unique, unlike the F-native instruction itself.
@@ -1517,10 +1575,11 @@ pub fn abs_i32(a: &[i32], out: &mut [i32]) {
 #[inline]
 pub fn abs_i64(a: &[i64], out: &mut [i64]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.abs_i64_slice(a, out);
     }
+    ymm_rung!(Avx512FVl, abs_i64(a, out));
     if let Some(t) = Avx2::from_features(features) {
         return t.abs_i64_slice(a, out);
     }
@@ -1534,7 +1593,7 @@ pub fn abs_i64(a: &[i64], out: &mut [i64]) {
 #[inline]
 pub fn abs_i8(a: &[i8], out: &mut [i8]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.abs_i8_slice(a, out);
     }
@@ -1551,7 +1610,7 @@ pub fn abs_i8(a: &[i8], out: &mut [i8]) {
 #[inline]
 pub fn abs_i16(a: &[i16], out: &mut [i16]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bw::from_features(features) {
         return t.abs_i16_slice(a, out);
     }
@@ -1569,7 +1628,7 @@ pub fn abs_i16(a: &[i16], out: &mut [i16]) {
 /// `a.len() != b.len() || out.len() != a.len()`.
 #[inline]
 pub fn mul_i8(a: &[i8], b: &[i8], out: &mut [i8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
@@ -1584,7 +1643,7 @@ pub fn mul_i8(a: &[i8], b: &[i8], out: &mut [i8]) {
 /// `a.len() != b.len() || out.len() != a.len()`.
 #[inline]
 pub fn mul_u8(a: &[u8], b: &[u8], out: &mut [u8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
@@ -1601,7 +1660,7 @@ pub fn mul_u8(a: &[u8], b: &[u8], out: &mut [u8]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn shl_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
         return t.shl_i8_slice::<IMM>(a, out);
@@ -1615,7 +1674,7 @@ pub fn shl_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn shl_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
         return t.shl_u8_slice::<IMM>(a, out);
@@ -1631,7 +1690,7 @@ pub fn shl_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn shr_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
         return t.shr_i8_slice::<IMM>(a, out);
@@ -1645,7 +1704,7 @@ pub fn shr_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn shr_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
         return t.shr_u8_slice::<IMM>(a, out);
@@ -1661,7 +1720,7 @@ pub fn shr_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn sra_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx2::from_features(features) {
         return t.sra_i8_slice::<IMM>(a, out);
@@ -1678,7 +1737,7 @@ pub fn sra_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
 pub fn sllv_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.sllv_i64_slice(a, count, out);
     }
@@ -1702,7 +1761,7 @@ pub fn sllv_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
 pub fn srlv_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.srlv_i64_slice(a, count, out);
     }
@@ -1718,19 +1777,21 @@ pub fn srlv_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
     }
 }
 
-/// `out[i] = a[i] >> count[i]` arithmetic. AVX-512F only (no `vpsravq` at AVX2) -> scalar.
+/// `out[i] = a[i] >> count[i]` arithmetic. AVX-512F (at 256 bit with VL where 512 bit is
+/// capped; no `vpsravq` at AVX2) -> scalar.
 /// `count>=64` sign-fills.
 ///
 /// # Panics
 /// `a.len() != count.len() || out.len() != a.len()`.
 #[inline]
 pub fn srav_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx512f::from_features(features) {
         return t.srav_i64_slice(a, count, out);
     }
+    ymm_rung!(Avx512FVl, srav_i64(a, count, out));
     for ((&x, &c), o) in a.iter().zip(count).zip(out.iter_mut()) {
         *o = if (c as u64) >= 64 {
             x >> 63
@@ -1748,7 +1809,7 @@ pub fn srav_i64(a: &[i64], count: &[i64], out: &mut [i64]) {
 pub fn sllv_u64(a: &[u64], count: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.sllv_u64_slice(a, count, out);
     }
@@ -1768,7 +1829,7 @@ pub fn sllv_u64(a: &[u64], count: &[u64], out: &mut [u64]) {
 pub fn srlv_u64(a: &[u64], count: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.srlv_u64_slice(a, count, out);
     }
@@ -1790,7 +1851,7 @@ pub fn srlv_u64(a: &[u64], count: &[u64], out: &mut [u64]) {
 pub fn sllv_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.sllv_i32_slice(a, count, out);
     }
@@ -1814,7 +1875,7 @@ pub fn sllv_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
 pub fn srlv_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.srlv_i32_slice(a, count, out);
     }
@@ -1839,7 +1900,7 @@ pub fn srlv_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
 pub fn srav_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.srav_i32_slice(a, count, out);
     }
@@ -1863,7 +1924,7 @@ pub fn srav_i32(a: &[i32], count: &[i32], out: &mut [i32]) {
 pub fn sllv_u32(a: &[u32], count: &[u32], out: &mut [u32]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.sllv_u32_slice(a, count, out);
     }
@@ -1883,7 +1944,7 @@ pub fn sllv_u32(a: &[u32], count: &[u32], out: &mut [u32]) {
 pub fn srlv_u32(a: &[u32], count: &[u32], out: &mut [u32]) {
     assert_eq!(a.len(), count.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.srlv_u32_slice(a, count, out);
     }
@@ -1904,7 +1965,7 @@ pub fn fmadd_f32(a: &[f32], b: &[f32], c: &[f32], out: &mut [f32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fmadd_f32_slice(a, b, c, out);
     }
@@ -1924,7 +1985,7 @@ pub fn fmadd_f64(a: &[f64], b: &[f64], c: &[f64], out: &mut [f64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fmadd_f64_slice(a, b, c, out);
     }
@@ -1943,7 +2004,7 @@ pub fn fmsub_f32(a: &[f32], b: &[f32], c: &[f32], out: &mut [f32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fmsub_f32_slice(a, b, c, out);
     }
@@ -1962,7 +2023,7 @@ pub fn fmsub_f64(a: &[f64], b: &[f64], c: &[f64], out: &mut [f64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fmsub_f64_slice(a, b, c, out);
     }
@@ -1981,7 +2042,7 @@ pub fn fnmadd_f32(a: &[f32], b: &[f32], c: &[f32], out: &mut [f32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fnmadd_f32_slice(a, b, c, out);
     }
@@ -2000,7 +2061,7 @@ pub fn fnmadd_f64(a: &[f64], b: &[f64], c: &[f64], out: &mut [f64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fnmadd_f64_slice(a, b, c, out);
     }
@@ -2019,7 +2080,7 @@ pub fn fnmsub_f32(a: &[f32], b: &[f32], c: &[f32], out: &mut [f32]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fnmsub_f32_slice(a, b, c, out);
     }
@@ -2038,7 +2099,7 @@ pub fn fnmsub_f64(a: &[f64], b: &[f64], c: &[f64], out: &mut [f64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512f::from_features(features) {
         return t.fnmsub_f64_slice(a, b, c, out);
     }
@@ -2057,7 +2118,7 @@ pub fn fnmsub_f64(a: &[f64], b: &[f64], c: &[f64], out: &mut [f64]) {
 /// `a`/`out`/every `b[n]` length mismatch.
 #[inline]
 pub fn p4fmadd_f32(a: &[f32], b: [&[f32]; 4], c: [f32; 4], out: &mut [f32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     for bn in &b {
         assert_eq!(bn.len(), a.len());
@@ -2077,7 +2138,7 @@ pub fn p4fmadd_f32(a: &[f32], b: [&[f32]; 4], c: [f32; 4], out: &mut [f32]) {
 /// `a`/`out`/every `b[n]` length mismatch.
 #[inline]
 pub fn p4fnmadd_f32(a: &[f32], b: [&[f32]; 4], c: [f32; 4], out: &mut [f32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     for bn in &b {
         assert_eq!(bn.len(), a.len());
@@ -2101,7 +2162,7 @@ macro_rules! auto_fp16_binop {
         pub fn $fn_name(a: &[u16], b: &[u16], out: &mut [u16]) {
             assert_eq!(a.len(), b.len());
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512Fp16::from_features(features) {
                 return t.$slice_512(a, b, out);
             }
@@ -2124,7 +2185,7 @@ macro_rules! auto_fp16_unop {
         #[inline]
         pub fn $fn_name(a: &[u16], out: &mut [u16]) {
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512Fp16::from_features(features) {
                 return t.$slice_512(a, out);
             }
@@ -2149,7 +2210,7 @@ macro_rules! auto_fp16_ternop {
             assert_eq!(a.len(), b.len());
             assert_eq!(a.len(), c.len());
             assert_eq!(out.len(), a.len());
-            let features = super::detect_features();
+            let features = super::dispatch_features();
             if let Some(t) = Avx512Fp16::from_features(features) {
                 return t.$slice_512(a, b, c, out);
             }
@@ -2256,7 +2317,7 @@ auto_fp16_ternop!(
 /// Length mismatch among `a`, `b`, `c`, `out`.
 #[inline]
 pub fn fmaddsub_f16(a: &[u16], b: &[u16], c: &[u16], out: &mut [u16]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
@@ -2277,7 +2338,7 @@ pub fn fmaddsub_f16(a: &[u16], b: &[u16], c: &[u16], out: &mut [u16]) {
 /// Length mismatch among `a`, `b`, `c`, `out`.
 #[inline]
 pub fn fmsubadd_f16(a: &[u16], b: &[u16], c: &[u16], out: &mut [u16]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     assert_eq!(out.len(), a.len());
@@ -2291,17 +2352,19 @@ pub fn fmsubadd_f16(a: &[u16], b: &[u16], c: &[u16], out: &mut [u16]) {
     }
 }
 
-/// `out[i] = a[i].count_ones()`: AVX512VPOPCNTDQ -> POPCNT GPR -> portable.
+/// `out[i] = a[i].count_ones()`: AVX512VPOPCNTDQ (+ VL at 256 bit where 512 bit is capped) ->
+/// POPCNT GPR -> portable.
 ///
 /// # Panics
 /// `out.len() != a.len()`.
 #[inline]
 pub fn popcnt_u32(a: &[u32], out: &mut [u32]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vpopcntdq::from_features(features) {
         return t.popcnt_u32_slice(a, out);
     }
+    ymm_rung!(Avx512VpopcntdqVl, popcnt_u32(a, out));
     if let Some(t) = Popcnt::from_features(features) {
         return t.popcnt_u32_slice(a, out);
     }
@@ -2310,17 +2373,19 @@ pub fn popcnt_u32(a: &[u32], out: &mut [u32]) {
     }
 }
 
-/// `out[i] = a[i].count_ones()` as `u64`: AVX512VPOPCNTDQ -> POPCNT GPR -> portable.
+/// `out[i] = a[i].count_ones()` as `u64`: AVX512VPOPCNTDQ (+ VL at 256 bit where 512 bit is
+/// capped) -> POPCNT GPR -> portable.
 ///
 /// # Panics
 /// `out.len() != a.len()`.
 #[inline]
 pub fn popcnt_u64(a: &[u64], out: &mut [u64]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vpopcntdq::from_features(features) {
         return t.popcnt_u64_slice(a, out);
     }
+    ymm_rung!(Avx512VpopcntdqVl, popcnt_u64(a, out));
     if let Some(t) = Popcnt::from_features(features) {
         return t.popcnt_u64_slice(a, out);
     }
@@ -2329,17 +2394,19 @@ pub fn popcnt_u64(a: &[u64], out: &mut [u64]) {
     }
 }
 
-/// `out[i] = a[i].count_ones()`: AVX512BITALG -> POPCNT via `u32` widen -> portable.
+/// `out[i] = a[i].count_ones()`: AVX512BITALG (+ BW + VL at 256 bit where 512 bit is capped)
+/// -> POPCNT via `u32` widen -> portable.
 ///
 /// # Panics
 /// `out.len() != a.len()`.
 #[inline]
 pub fn popcnt_u8(a: &[u8], out: &mut [u8]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bitalg::from_features(features) {
         return t.popcnt_u8_slice(a, out);
     }
+    ymm_rung!(super::auto_ymm::BitalgBw, popcnt_u8(a, out));
     if let Some(t) = Popcnt::from_features(features) {
         for (&x, o) in a.iter().zip(out.iter_mut()) {
             *o = t.popcnt_u32(x as u32) as u8;
@@ -2351,17 +2418,19 @@ pub fn popcnt_u8(a: &[u8], out: &mut [u8]) {
     }
 }
 
-/// `out[i] = a[i].count_ones()`: AVX512BITALG -> POPCNT via `u32` widen -> portable.
+/// `out[i] = a[i].count_ones()`: AVX512BITALG (+ BW + VL at 256 bit where 512 bit is capped)
+/// -> POPCNT via `u32` widen -> portable.
 ///
 /// # Panics
 /// `out.len() != a.len()`.
 #[inline]
 pub fn popcnt_u16(a: &[u16], out: &mut [u16]) {
     assert_eq!(out.len(), a.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Bitalg::from_features(features) {
         return t.popcnt_u16_slice(a, out);
     }
+    ymm_rung!(super::auto_ymm::BitalgBw, popcnt_u16(a, out));
     if let Some(t) = Popcnt::from_features(features) {
         for (&x, o) in a.iter().zip(out.iter_mut()) {
             *o = t.popcnt_u32(x as u32) as u16;
@@ -2380,7 +2449,7 @@ pub fn popcnt_u16(a: &[u16], out: &mut [u16]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn f16_to_f32(a: &[u16], out: &mut [f32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = F16c::from_features(features) {
         return t.f16_to_f32_slice(a, out);
@@ -2398,7 +2467,7 @@ pub fn f16_to_f32(a: &[u16], out: &mut [f32]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn f32_to_f16(a: &[f32], out: &mut [u16]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = F16c::from_features(features) {
         const ROUNDING: i32 = crate::x86::arch::_MM_FROUND_TO_NEAREST_INT;
@@ -2417,7 +2486,7 @@ pub fn f32_to_f16(a: &[f32], out: &mut [u16]) {
 /// `a.len() != b.len() || a.len() != 2*src.len() || out.len() != src.len()`.
 #[inline]
 pub fn dpbf16_ps_f32(src: &[f32], a: &[u16], b: &[u16], out: &mut [f32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), 2 * src.len());
     assert_eq!(out.len(), src.len());
@@ -2439,7 +2508,7 @@ pub fn dpbf16_ps_f32(src: &[f32], a: &[u16], b: &[u16], out: &mut [f32]) {
 /// `out.len() != a.len()`.
 #[inline]
 pub fn cvtneps_pbh_u16(a: &[f32], out: &mut [u16]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
     if let Some(t) = Avx512Bf16::from_features(features) {
         return t.cvtneps_pbh_u16_slice(a, out);
@@ -2458,7 +2527,7 @@ pub fn cvtneps_pbh_u16(a: &[f32], out: &mut [u16]) {
 /// `a.len() != b.len() || out.len() != 2*a.len()`.
 #[inline]
 pub fn cvtne2ps_pbh_u16(a: &[f32], b: &[f32], out: &mut [u16]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), 2 * a.len());
     if let Some(t) = Avx512Bf16::from_features(features) {
@@ -2486,7 +2555,7 @@ pub fn madd52lo_u64(src: &[u64], a: &[u64], b: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), src.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Ifma::from_features(features) {
         return t.madd52lo_u64_slice(src, a, b, out);
     }
@@ -2508,7 +2577,7 @@ pub fn madd52hi_u64(src: &[u64], a: &[u64], b: &[u64], out: &mut [u64]) {
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), src.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Ifma::from_features(features) {
         return t.madd52hi_u64_slice(src, a, b, out);
     }
@@ -2532,7 +2601,7 @@ pub fn dpbusd_i32(src: &[i32], a: &[u8], b: &[i8], out: &mut [i32]) {
     assert_eq!(a.len(), src.len() * 4);
     assert_eq!(b.len(), a.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vnni::from_features(features) {
         return t.dpbusd_i32_slice(src, a, b, out);
     }
@@ -2551,7 +2620,7 @@ pub fn dpbusds_i32(src: &[i32], a: &[u8], b: &[i8], out: &mut [i32]) {
     assert_eq!(a.len(), src.len() * 4);
     assert_eq!(b.len(), a.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vnni::from_features(features) {
         return t.dpbusds_i32_slice(src, a, b, out);
     }
@@ -2580,7 +2649,7 @@ pub fn dpwssd_i32(src: &[i32], a: &[i16], b: &[i16], out: &mut [i32]) {
     assert_eq!(a.len(), src.len() * 2);
     assert_eq!(b.len(), a.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vnni::from_features(features) {
         return t.dpwssd_i32_slice(src, a, b, out);
     }
@@ -2599,7 +2668,7 @@ pub fn dpwssds_i32(src: &[i32], a: &[i16], b: &[i16], out: &mut [i32]) {
     assert_eq!(a.len(), src.len() * 2);
     assert_eq!(b.len(), a.len());
     assert_eq!(out.len(), src.len());
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     if let Some(t) = Avx512Vnni::from_features(features) {
         return t.dpwssds_i32_slice(src, a, b, out);
     }
@@ -2627,7 +2696,7 @@ fn dpwssd_scalar(src: &[i32], a: &[i16], b: &[i16], out: &mut [i32], acc: fn(i32
 /// `out.len() != src.len()`, or any `a[n].len() != src.len() * 2`.
 #[inline]
 pub fn p4dpwssd_i32(src: &[i32], a: [&[i16]; 4], b: [i16; 8], out: &mut [i32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), src.len());
     for an in &a {
         assert_eq!(an.len(), src.len() * 2);
@@ -2644,7 +2713,7 @@ pub fn p4dpwssd_i32(src: &[i32], a: [&[i16]; 4], b: [i16; 8], out: &mut [i32]) {
 /// Same as [`p4dpwssd_i32`].
 #[inline]
 pub fn p4dpwssds_i32(src: &[i32], a: [&[i16]; 4], b: [i16; 8], out: &mut [i32]) {
-    let features = super::detect_features();
+    let features = super::dispatch_features();
     assert_eq!(out.len(), src.len());
     for an in &a {
         assert_eq!(an.len(), src.len() * 2);

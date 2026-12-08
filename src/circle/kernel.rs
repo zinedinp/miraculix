@@ -64,13 +64,44 @@ macro_rules! sincos_poly {
 }
 pub(crate) use sincos_poly;
 
+/// [`sincos_poly!`] without the tail, for `f32` arguments (the reduced
+/// argument is one `f64`, see `sincos_reduce_f32!`): `sin = y + v*(S1 + z*r)`,
+/// `cos = w + (((1 - w) - hz) + z*r)`, the same polynomials.
+macro_rules! sincos_poly_f32 {
+    ($($b:ident)::+ ; $fam:ident; $y:expr) => {{
+        use $crate::poly::poly;
+        use $crate::circle::kernel as k;
+        use $($b)::+ as b;
+        let x = $y;
+        let z = b::mul(x, x);
+        let w = b::mul(z, z);
+        let r = poly!(b; $fam split(z; [k::S2, k::S3, k::S4] + (b::mul(z, w)) * [k::S5, k::S6]));
+        let s = b::add(x, b::mul(b::mul(z, x), b::add(b::splat(k::S1), b::mul(z, r))));
+        let r = poly!(b; $fam split(z; (z) * [k::C1, k::C2, k::C3] + (b::mul(w, w)) * [k::C4, k::C5, k::C6]));
+        let hz = b::mul(b::splat(0.5), z);
+        let one = b::splat(1.0);
+        let w = b::sub(one, hz);
+        (s, b::add(w, b::add(b::sub(b::sub(one, w), hz), b::mul(z, r))))
+    }};
+}
+pub(crate) use sincos_poly_f32;
+
 /// `(sin, cos)` from the reduced `y0 + y1` and `big` (`n mod 4` in its low
 /// mantissa bits) for the argument `$x`, with the zero rules above.
 macro_rules! circle_finish {
     ($($b:ident)::+ ; $fam:ident; $x:expr, $y0:expr, $y1:expr, $big:expr) => {{
+        let (s, c) = $crate::circle::kernel::sincos_poly!($($b)::+; $fam; $y0, $y1);
+        $crate::circle::kernel::circle_quadrant!($($b)::+; $x, s, c, $big)
+    }};
+}
+pub(crate) use circle_finish;
+
+/// The quadrant step: `(sin, cos)` of `$x` from the kernel values `$s`, `$c`
+/// of the reduced argument and `big`, with the zero rules above.
+macro_rules! circle_quadrant {
+    ($($b:ident)::+ ; $x:expr, $s:expr, $c:expr, $big:expr) => {{
         use $($b)::+ as b;
-        let (x, big) = ($x, $big);
-        let (s, c) = $crate::circle::kernel::sincos_poly!(b; $fam; $y0, $y1);
+        let (x, s, c, big) = ($x, $s, $c, $big);
         // n mod 4: bit 0 swaps sin and cos, bit 1 negates sin, bit 0 ^ bit 1 cos.
         let (b0, b1) = b::quad(big);
         let zero = b::splat(0.0);
@@ -82,7 +113,7 @@ macro_rules! circle_finish {
         (sn, b::add(cn, zero))
     }};
 }
-pub(crate) use circle_finish;
+pub(crate) use circle_quadrant;
 
 /// `(sin, cos)` of `$x` in the unit of `$u` (a `UnitK`; `$rad` says it is
 /// radians) for `|x| < $u.lim`: reduction, kernel, quadrant.
@@ -102,3 +133,26 @@ macro_rules! trig_eval {
     }};
 }
 pub(crate) use trig_eval;
+
+/// [`trig_eval!`] for `f32` arguments in `f64` lanes: the shorter
+/// reduction (`sincos_reduce_f32!`; for the other units the exact remainder
+/// times the unit in radians, `r * c_hi + r * c_lo`) and the kernel without
+/// a tail. A few `f64` ulps instead of under one, which the final rounding
+/// to `f32` absorbs: every `f32` result is correctly rounded (checked
+/// exhaustively, `f32_exhaustive`).
+macro_rules! trig_eval_f32 {
+    ($($b:ident)::+ ; $fam:ident; $rad:expr, $u:expr, $x:expr) => {{
+        use $($b)::+ as b;
+        let x = $x;
+        let (y, big) = if $rad {
+            $crate::circle::reduce::sincos_reduce_f32!(b; x)
+        } else {
+            let u: $crate::circle::units::UnitK = $u;
+            let (r, big) = $crate::circle::units::unit_rem!(b; x, u.q, u.inv_q);
+            (b::add(b::mul(r, b::splat(u.c_hi)), b::mul(r, b::splat(u.c_lo))), big)
+        };
+        let (s, c) = $crate::circle::kernel::sincos_poly_f32!(b; $fam; y);
+        $crate::circle::kernel::circle_quadrant!(b; x, s, c, big)
+    }};
+}
+pub(crate) use trig_eval_f32;

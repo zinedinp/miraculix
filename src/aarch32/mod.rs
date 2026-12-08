@@ -1,26 +1,21 @@
 //! AArch32 VFP/NEON: [`features`], [`tiers`] FPU levels, [`shortpath`].
 //! Auxv on Linux/Android/FreeBSD; compile-time only elsewhere. No Windows CE
 //! rustc target (TODO). Once-global: [`detect_level`]. Token-gated ops
-//! behind `nightly-arm-neon` (unstable `core::arch::arm`): [`ops`].
+//! behind `nightly-arm-neon` (unstable `core::arch::arm`): `ops`.
 
 use crate::level_cache::CachedU8;
 use features::CachedFeatureSet;
 
+#[cfg(all(feature = "nightly-arm-neon", any(target_feature = "v7", doc)))]
+pub mod calculus;
 pub mod features;
-/// Token-gated DSP/SIMD32 and Neon ops. Needs `nightly-arm-neon` and a
-/// nightly toolchain (`core::arch::arm` DSP/SIMD32 and Neon are unstable).
 #[cfg(feature = "nightly-arm-neon")]
 pub mod ops;
-/// Bindings of the crate-internal polynomial macro (`crate::poly`).
 #[cfg(all(feature = "nightly-arm-neon", any(target_feature = "v7", doc)))]
 pub(crate) mod poly;
 pub mod shortpath;
 pub mod tiers;
 
-/// Elementwise slice work without picking a token by hand (see [`auto_up`]).
-/// Needs [`ops::neon`], so shares its `v7` compile-time gate. A sub-`v7`
-/// build only gets [`ops::dsp`] directly (no `auto` yet; the `i8` family
-/// could stand alone without Neon if something needs that later).
 #[cfg(all(feature = "nightly-arm-neon", any(target_feature = "v7", doc)))]
 mod auto_down;
 #[cfg(all(feature = "nightly-arm-neon", any(target_feature = "v7", doc)))]
@@ -37,7 +32,7 @@ static CACHED_FEATURES: CachedFeatureSet = CachedFeatureSet::new();
 
 /// Raw feature bits for this process (cached after first call), unioned with
 /// the compile-time features. Prefer over
-/// [`detect_features_fresh`] in normal code; used by [`auto_up`] so cascades
+/// [`detect_features_fresh`] in normal code; used by `auto_up` so cascades
 /// do not re-read `auxv` on every call.
 #[inline]
 pub fn detect_features() -> FeatureSet {

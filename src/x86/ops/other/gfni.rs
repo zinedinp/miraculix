@@ -1,5 +1,5 @@
 //! GFNI (Ice Lake, 2019): byte-wise GF(2^8), poly `0x11B` (`"gfni"`). Tokens: [`Gfni`] (128/256),
-//! [`Gfni512`] (512, needs `"gfni,avx512f"`). `gf2p8mul` via [`simd_binop`]; affine forms hand-written.
+//! [`Gfni512`] (512, needs `"gfni,avx512f"`). `gf2p8mul` via `simd_binop`; affine forms hand-written.
 //! 128-bit affine requires `"avx"` (VEX form; legacy encoding needs 16-byte-aligned mem).
 
 use crate::x86::arch::{

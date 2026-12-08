@@ -1,7 +1,7 @@
 //! Coarse arch tiers over [`super::Feature`] (~ GCC `-march=armv8.x-a`/`v9a`).
 //! Approx (optionals != clean versions); truth is FeatureSet. macOS caps without
-//! Uscat: use [`super::AppleLevel`]. Windows lacks RDM `PF_ARM_*`: use
-//! [`super::SnapdragonLevel`].
+//! Uscat: use `super::AppleLevel`. Windows lacks RDM `PF_ARM_*`: use
+//! `super::SnapdragonLevel`.
 
 use super::features::{Feature, FeatureSet};
 

@@ -5,19 +5,122 @@
 //! | Kernel | Tiers |
 //! |---|---|
 //! | AVX-512F (`vfmadd` for fused) | `Avx512` |
+//! | AVX (+ FMA for fused) polynomials and the `f64` cumulative scan (`valignq`), built with AVX-512VL + DQ | `Avx512Ymm` |
 //! | AVX + FMA, fused | `Avx2Fma` |
 //! | AVX, unfused | `Avx2Fma`, `Avx2`, `Avx` |
+//! | AVX sums, `f32` cumulative scan | `Avx512Ymm` too |
 //! | SSE2, unfused | `Sse2` |
-//! | scalar (software `fma` for fused) | `Scalar`; fused also on `Avx2`, `Avx`, `Sse2` |
+//! | AVX2, fused with the software `fma` in lanes (`x86::softfma`) | `Avx2` |
+//! | SSE2, fused with the software `fma` in lanes | `Avx`, `Sse2` |
+//! | scalar (software `fma` for fused) | `Scalar` |
 
 use super::reduce::{Tier, TierKind};
-use crate::calculus::integrate::{Sums, lane_sums, sums_scalar};
+use crate::calculus::integrate::{
+    Sums, cumulative_scalar, cumulative_scan, lane_sums, sums_scalar,
+};
 use crate::calculus::slices::poly_slices;
 use crate::lanes::Elem;
 
+/// The masked tail of the AVX-512 polynomial kernels (`poly_slices!`
+/// `tail = ..`): elements `i..i + n`, `n < LANES` or `n == LANES`. `f64` and
+/// `f32` at 256 bit (`Avx512Ymm`), `zmm::*` at 512 bit.
+mod masked {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    macro_rules! io {
+        ($t:ident, $feat:literal, $v:ty, $lanes:literal, $M:ty,
+         $load:ident, $store:ident, $mload:ident, $mstore:ident) => {
+            pub(crate) mod $t {
+                use super::*;
+                #[inline]
+                #[target_feature(enable = $feat)]
+                pub(crate) fn load_part(x: &[$t], i: usize, n: usize) -> $v {
+                    let x = &x[i..i + n];
+                    let m = ((1u32 << n) - 1) as $M;
+                    // SAFETY: lanes `n..` are masked off (not accessed).
+                    unsafe {
+                        if n == $lanes {
+                            $load(x.as_ptr())
+                        } else {
+                            $mload(m, x.as_ptr())
+                        }
+                    }
+                }
+                #[inline]
+                #[target_feature(enable = $feat)]
+                pub(crate) fn store_part(out: &mut [$t], i: usize, n: usize, v: $v) {
+                    let out = &mut out[i..i + n];
+                    let m = ((1u32 << n) - 1) as $M;
+                    // SAFETY: as in `load_part`.
+                    unsafe {
+                        if n == $lanes {
+                            $store(out.as_mut_ptr(), v)
+                        } else {
+                            $mstore(out.as_mut_ptr(), m, v)
+                        }
+                    }
+                }
+            }
+        };
+    }
+    io!(
+        f64,
+        "avx2,fma,avx512f,avx512vl,avx512dq",
+        __m256d,
+        4,
+        __mmask8,
+        _mm256_loadu_pd,
+        _mm256_storeu_pd,
+        _mm256_maskz_loadu_pd,
+        _mm256_mask_storeu_pd
+    );
+    io!(
+        f32,
+        "avx2,fma,avx512f,avx512vl,avx512dq",
+        __m256,
+        8,
+        __mmask8,
+        _mm256_loadu_ps,
+        _mm256_storeu_ps,
+        _mm256_maskz_loadu_ps,
+        _mm256_mask_storeu_ps
+    );
+
+    /// The same for the 512-bit kernels (AVX-512F alone).
+    pub(crate) mod zmm {
+        use super::*;
+        io!(
+            f64,
+            "avx512f",
+            __m512d,
+            8,
+            __mmask8,
+            _mm512_loadu_pd,
+            _mm512_storeu_pd,
+            _mm512_maskz_loadu_pd,
+            _mm512_mask_storeu_pd
+        );
+        io!(
+            f32,
+            "avx512f",
+            __m512,
+            16,
+            __mmask16,
+            _mm512_loadu_ps,
+            _mm512_storeu_ps,
+            _mm512_maskz_loadu_ps,
+            _mm512_mask_storeu_ps
+        );
+    }
+}
+
 /// Polynomial kernels and dispatcher for one element type.
 macro_rules! poly_kernels {
-    ($with:ident, $t:ty, $sse2:ident, $avx:ident, $avx_fma:ident, $avx512:ident, $s:ident, $sf:ident) => {
+    ($with:ident, $t:ty, $sse2:ident, $avx:ident, $avx_fma:ident, $avx512:ident, $s:ident, $sf:ident,
+     $sse2_soft:ident, $avx2_soft:ident, $m:ident) => {
         pub(crate) fn $with<const F: bool, const D: bool>(
             tier: Tier,
             c: &[$t],
@@ -28,9 +131,17 @@ macro_rules! poly_kernels {
             #[target_feature(enable = "avx512f")]
             fn k512<const F: bool, const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
                 if F {
-                    poly_slices!(crate::x86::poly::$avx512; fused, D; c, x, p, d);
+                    poly_slices!(crate::x86::poly::$avx512; fused, D; c, x, p, d; tail = masked::zmm::$m);
                 } else {
-                    poly_slices!(crate::x86::poly::$avx512; plain, D; c, x, p, d);
+                    poly_slices!(crate::x86::poly::$avx512; plain, D; c, x, p, d; tail = masked::zmm::$m);
+                }
+            }
+            #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
+            fn k_ymm<const F: bool, const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
+                if F {
+                    poly_slices!(crate::x86::poly::$avx_fma; fused, D; c, x, p, d; tail = masked::$m);
+                } else {
+                    poly_slices!(crate::x86::poly::$avx; plain, D; c, x, p, d; tail = masked::$m);
                 }
             }
             #[target_feature(enable = "avx,fma")]
@@ -45,15 +156,26 @@ macro_rules! poly_kernels {
             fn k128<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
                 poly_slices!(crate::x86::poly::$sse2; plain, D; c, x, p, d);
             }
+            #[target_feature(enable = "avx2")]
+            fn k256s<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
+                poly_slices!(crate::x86::poly::$avx2_soft; fused, D; c, x, p, d);
+            }
+            #[target_feature(enable = "sse2")]
+            fn k128s<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
+                poly_slices!(crate::x86::poly::$sse2_soft; fused, D; c, x, p, d);
+            }
             // SAFETY (each call): the tier came from detection and the kernel
             // needs no more than its features.
             match (F, tier.0) {
                 (_, TierKind::Avx512) => unsafe { k512::<F, D>(c, x, p, d) },
+                (_, TierKind::Avx512Ymm) => unsafe { k_ymm::<F, D>(c, x, p, d) },
                 (true, TierKind::Avx2Fma) => unsafe { k256f::<D>(c, x, p, d) },
                 (false, TierKind::Avx2Fma | TierKind::Avx2 | TierKind::Avx) => unsafe { k256::<D>(c, x, p, d) },
                 (false, TierKind::Sse2) => unsafe { k128::<D>(c, x, p, d) },
-                // Scalar, or fused without an FMA unit: the software `fma`.
-                (true, _) => poly_slices!(crate::poly::$sf; fused, D; c, x, p, d),
+                // Fused without an FMA unit: the software `fma`, in lanes.
+                (true, TierKind::Avx2) => unsafe { k256s::<D>(c, x, p, d) },
+                (true, TierKind::Avx | TierKind::Sse2) => unsafe { k128s::<D>(c, x, p, d) },
+                (true, TierKind::Scalar) => poly_slices!(crate::poly::$sf; fused, D; c, x, p, d),
                 (false, TierKind::Scalar) => poly_slices!(crate::poly::$s; plain, D; c, x, p, d),
             }
         }
@@ -67,7 +189,10 @@ poly_kernels!(
     avx_fma_f64,
     avx512_f64,
     f64s,
-    f64s_fma
+    f64s_fma,
+    sse2_f64_soft,
+    avx2_f64_soft,
+    f64
 );
 poly_kernels!(
     poly_with_f32,
@@ -77,7 +202,10 @@ poly_kernels!(
     avx_fma_f32,
     avx512_f32,
     f32s,
-    f32s_fma
+    f32s_fma,
+    sse2_f32_soft,
+    avx2_f32_soft,
+    f32
 );
 
 /// The 16-lane sums of `crate::calculus::integrate` (`f64` lanes; `f32`
@@ -98,8 +226,118 @@ pub(crate) fn sums_with<T: Elem, const COMP: bool>(tier: Tier, a: &[T]) -> Sums 
     // SAFETY: as above.
     match tier.0 {
         TierKind::Avx512 => unsafe { s512::<T, COMP>(a) },
-        TierKind::Avx2Fma | TierKind::Avx2 | TierKind::Avx => unsafe { s256::<T, COMP>(a) },
+        // No VL instruction helps a sum of loads, and the AVX build keeps
+        // LLVM from merging the stores of the result into `zmm` ones.
+        TierKind::Avx512Ymm | TierKind::Avx2Fma | TierKind::Avx2 | TierKind::Avx => unsafe {
+            s256::<T, COMP>(a)
+        },
         TierKind::Sse2 => unsafe { s128::<T, COMP>(a) },
         TierKind::Scalar => sums_scalar::<T, COMP>(a),
+    }
+}
+
+/// `shift_up` (see `cumulative_scan!`) over the `x86::poly` bindings.
+mod scan {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    #[allow(dead_code, reason = "a binding is a complete op set")]
+    pub(crate) mod sse2 {
+        use super::*;
+        pub(crate) use crate::x86::poly::sse2_f64::*;
+        /// `s` = 1: `[prev[1], v[0]]`.
+        #[inline]
+        #[target_feature(enable = "sse2")]
+        pub(crate) fn shift_up(prev: __m128d, v: __m128d, _s: usize) -> __m128d {
+            _mm_shuffle_pd::<0b01>(prev, v)
+        }
+    }
+    #[allow(dead_code, reason = "a binding is a complete op set")]
+    pub(crate) mod avx {
+        use super::*;
+        pub(crate) use crate::x86::poly::avx_f64::*;
+        /// `s` = 1 or 2 (AVX has no cross-lane `f64` shift below AVX2:
+        /// `vperm2f128` then `vshufpd`).
+        #[inline]
+        #[target_feature(enable = "avx")]
+        pub(crate) fn shift_up(prev: __m256d, v: __m256d, s: usize) -> __m256d {
+            let t = _mm256_permute2f128_pd::<0x21>(prev, v); // [p2, p3, v0, v1]
+            if s == 2 {
+                t
+            } else {
+                _mm256_shuffle_pd::<0b0101>(t, v)
+            }
+        }
+    }
+    #[allow(dead_code, reason = "a binding is a complete op set")]
+    pub(crate) mod ymm {
+        use super::*;
+        pub(crate) use crate::x86::poly::avx_f64::*;
+        /// `s` = 1 or 2 (`valignq ymm`, AVX-512VL).
+        #[inline]
+        #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
+        pub(crate) fn shift_up(prev: __m256d, v: __m256d, s: usize) -> __m256d {
+            let (p, v) = (_mm256_castpd_si256(prev), _mm256_castpd_si256(v));
+            _mm256_castsi256_pd(if s == 2 {
+                _mm256_alignr_epi64::<2>(v, p)
+            } else {
+                _mm256_alignr_epi64::<3>(v, p)
+            })
+        }
+    }
+    #[allow(dead_code, reason = "a binding is a complete op set")]
+    pub(crate) mod avx512 {
+        use super::*;
+        pub(crate) use crate::x86::poly::avx512_f64::*;
+        /// `s` = 1, 2 or 4 (`valignq`).
+        #[inline]
+        #[target_feature(enable = "avx512f")]
+        pub(crate) fn shift_up(prev: __m512d, v: __m512d, s: usize) -> __m512d {
+            let (p, v) = (_mm512_castpd_si512(prev), _mm512_castpd_si512(v));
+            _mm512_castsi512_pd(match s {
+                1 => _mm512_alignr_epi64::<7>(v, p),
+                2 => _mm512_alignr_epi64::<6>(v, p),
+                _ => _mm512_alignr_epi64::<4>(v, p),
+            })
+        }
+    }
+}
+
+/// The cumulative trapezoid (`crate::calculus::integrate::cumulative_scan!`).
+pub(crate) fn cumulative_with<T: Elem, const COMP: bool>(
+    tier: Tier,
+    y: &[T],
+    h: f64,
+    out: &mut [T],
+) {
+    #[target_feature(enable = "avx512f")]
+    fn c512<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+        cumulative_scan!(scan::avx512; COMP; y, h, out);
+    }
+    #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
+    fn c_ymm<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+        cumulative_scan!(scan::ymm; COMP; y, h, out);
+    }
+    #[target_feature(enable = "avx")]
+    fn c256<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+        cumulative_scan!(scan::avx; COMP; y, h, out);
+    }
+    #[target_feature(enable = "sse2")]
+    fn c128<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+        cumulative_scan!(scan::sse2; COMP; y, h, out);
+    }
+    // SAFETY: as above.
+    match tier.0 {
+        TierKind::Avx512 => unsafe { c512::<T, COMP>(y, h, out) },
+        // `f32` output: LLVM vectorizes the per-element rounding to `f32`
+        // with `zmm` registers once AVX-512 is enabled, so the AVX kernel.
+        TierKind::Avx512Ymm if !T::NARROW => unsafe { c_ymm::<T, COMP>(y, h, out) },
+        TierKind::Avx512Ymm | TierKind::Avx2Fma | TierKind::Avx2 | TierKind::Avx => unsafe {
+            c256::<T, COMP>(y, h, out)
+        },
+        TierKind::Sse2 => unsafe { c128::<T, COMP>(y, h, out) },
+        TierKind::Scalar => cumulative_scalar::<T, COMP>(y, h, out),
     }
 }

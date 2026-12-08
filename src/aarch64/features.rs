@@ -1,6 +1,6 @@
 //! AArch64 NEON/SVE/SME Feature enum. Probe: auxv (Linux/Android/FreeBSD),
 //! `sysctlbyname` (macOS), `IsProcessorFeaturePresent` (Windows), NEON floor
-//! (bare/other). [`hwcap`]/[`hwcap2`] restate UAPI bits.
+//! (bare/other). `hwcap`/`hwcap2` restate UAPI bits.
 
 /// `HWCAP_*` AT_HWCAP bits. Linux UAPI `asm/hwcap.h` (FreeBSD arm64 matches).
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]

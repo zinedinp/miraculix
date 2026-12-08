@@ -49,12 +49,24 @@ impl WcTier {
     }
 }
 
-/// The best [`WcTier`] this CPU has.
+/// The best [`WcTier`] this CPU has; on x86 not [`WcTier::Avx512`] where
+/// `crate::x86::vector_width` keeps automatic choices at 256 bit (pass it
+/// to the `_with` forms for that).
 pub fn wc_tier() -> WcTier {
     [WcTier::Avx512, WcTier::Avx2, WcTier::Sse]
         .into_iter()
-        .find(|t| t.available())
+        .find(|&t| t.available() && (t != WcTier::Avx512 || wide_allowed()))
         .unwrap_or(WcTier::Volatile)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn wide_allowed() -> bool {
+    crate::x86::allows_512()
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn wide_allowed() -> bool {
+    false
 }
 
 /// Copy `src` into write-combining memory at `dst` with the best tier.

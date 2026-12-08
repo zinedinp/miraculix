@@ -127,7 +127,7 @@ pub fn dot_pm1(a: &[u8], b: &[u8], n: usize) -> i32 {
     let mut ham = 0u32;
     for i in 0..bytes {
         let mut x = a[i] ^ b[i];
-        if i == bytes - 1 && n % 8 != 0 {
+        if i == bytes - 1 && !n.is_multiple_of(8) {
             x &= (1u8 << (n % 8)) - 1;
         }
         ham += x.count_ones();

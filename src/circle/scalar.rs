@@ -12,6 +12,9 @@ use super::units::{UNITS, exact_rem};
 /// - `eq`, `ge`, `lt` (ordered, false for NaN), `not_lt` (true for NaN),
 /// - `mand`, `mxor`, `select(m, yes, no)`, `any`,
 /// - `quad(big)`: bits 0 and 1 of the integer in `big`'s low mantissa,
+/// - `rem_pow2(x, step)`: `Some(x - rint(x / step) * step)` (ties to even)
+///   from one instruction for a power-of-two `step`, or `None` (every
+///   binding but AVX-512DQ's), see `unit_rem!`,
 ///
 /// Each arch module that has a SIMD tier (`x86::circle`, `aarch64::circle`)
 /// implements these on its vectors; here they are on `f64` with `bool` masks.
@@ -73,6 +76,10 @@ pub(crate) mod lanes {
                     let q = big.to_bits();
                     (q & 1 == 1, q & 2 == 2)
                 }
+                #[inline]
+                pub(crate) fn rem_pow2(_: f64, _: f64) -> Option<f64> {
+                    None
+                }
             }
         };
     }
@@ -106,6 +113,23 @@ fn trig_fast<const F: bool>(x: f64, unit: Angle) -> (f64, f64) {
 pub(crate) fn trig1<const F: bool>(x: f64, unit: Angle) -> (f64, f64) {
     if x.abs() < UNITS[unit as usize].lim {
         trig_fast::<F>(x, unit)
+    } else {
+        trig_slow::<F>(x, unit)
+    }
+}
+
+/// [`trig1`] for an `f32` argument (the `f32` paths, `trig_eval_f32!`):
+/// round the result to `f32`.
+#[inline]
+pub(crate) fn trig1_f32<const F: bool>(x: f64, unit: Angle) -> (f64, f64) {
+    let u = UNITS[unit as usize];
+    if x.abs() < u.lim {
+        let rad = unit == Angle::Radians;
+        if F {
+            super::kernel::trig_eval_f32!(lanes::fused; fused; rad, u, x)
+        } else {
+            super::kernel::trig_eval_f32!(lanes::plain; plain; rad, u, x)
+        }
     } else {
         trig_slow::<F>(x, unit)
     }
@@ -171,7 +195,11 @@ pub(crate) fn trig_slice<T: Elem, const F: bool, const S: bool, const C: bool>(
     cos: &mut [T],
 ) {
     for i in 0..a.len() {
-        let (s, c) = trig1::<F>(a[i].get(), unit);
+        let (s, c) = if T::NARROW {
+            trig1_f32::<F>(a[i].get(), unit)
+        } else {
+            trig1::<F>(a[i].get(), unit)
+        };
         if S {
             sin[i] = T::put(s);
         }

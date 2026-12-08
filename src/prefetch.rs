@@ -1,6 +1,6 @@
 //! Cache prefetch hints: the CPU starts loading a line before the code needs it.
 //!
-//! | Target | [`read`] | [`write`] | [`instruction`] |
+//! | Target | [`read`] | [`write`](fn@write) | [`instruction`] |
 //! |---|---|---|---|
 //! | x86 / x86_64 | `prefetcht0` / `t1` / `t2` / `nta` (SSE: always on x86_64, detected on 32-bit x86) | `prefetchw` (PRFCHW, detected), else as [`read`] | - |
 //! | aarch64 | `prfm pldl1keep` / `pldl2keep` / `pldl3keep` / `pldl1strm` | `prfm pstl1keep` / ... | `prfm plil1keep` |
@@ -16,11 +16,11 @@
 //!
 //! - x86: `prefetchit0`/`prefetchit1` (PREFETCHI) take only RIP-relative addresses, so
 //!   [`instruction`] has nothing to emit for a pointer. A build with `-C target-feature=+prfchw`
-//!   skips the PRFCHW check in [`write`].
+//!   skips the PRFCHW check in [`write`](fn@write).
 //! - arm: stable rustc reports no ARM architecture version (`arm_target_feature` is unstable),
 //!   and `pld` on ARMv4T or in Thumb-1 code is undefined, so the hints need the
 //!   `nightly-arm-neon` feature; without it they do nothing. `pldw` needs the Multiprocessing
-//!   Extensions, which no `target_feature` reports, so [`write`] uses `pld`.
+//!   Extensions, which no `target_feature` reports, so [`write`](fn@write) uses `pld`.
 //! - RISC-V: the Zicbop encodings are `ori x0` hints, which harts without Zicbop run as no-ops,
 //!   so no detection is needed.
 //! - PowerPC: `dcbt` / `dcbtst` exist on every PowerPC (750, G4/G5, Cell, Xenon, POWER).

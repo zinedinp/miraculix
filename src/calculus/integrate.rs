@@ -1,5 +1,6 @@
 //! Integrals of sampled data: trapezoid and Simpson sums (vector lanes, a
-//! fixed order), and the cumulative trapezoid (a sequential prefix sum).
+//! fixed order), and the cumulative trapezoid (a blocked prefix sum, a fixed
+//! order too).
 //!
 //! # Summation order (the same on every tier and architecture)
 //!
@@ -20,6 +21,19 @@
 //! the precision, error `<= 2u |S| + O(n u^2) sum |y|`. Plain summation has
 //! the usual bound `(n/16 + 16) u sum |y|`. Compensation costs about 3x the
 //! additions; for slices that stream from memory it is close to free.
+//!
+//! # Cumulative order
+//!
+//! `out[i] = out[i-1] + d[i]`, `d[i] = (h/2)(y[i-1] + y[i])`, is computed
+//! in blocks of 16 increments (`cumulative_scan!`): each block's inclusive
+//! prefix by a fixed log-step tree (Hillis-Steele: for `s` = 1, 2, 4, 8,
+//! `v[j] += v[j - s]` for `j >= s`, all `j` at once), then `out = carry +
+//! v[j]`, the carry being the block's last output; the last block is padded
+//! with zeros. Every tier and the scalar path run exactly this order, so
+//! the results are bit-identical everywhere. Error of `out[i]`: at most
+//! `(i/16 + 5) u sum_{k<=i} |d[k]|` plain (`i/16` carries, 4 tree levels,
+//! one add), where a sequential loop has `i u sum |d|`; compensated (every
+//! addition a two-sum, errors carried) about `2u |out[i]|` plus `O(i u^2)`.
 
 use super::Summation;
 use crate::lanes::Elem;
@@ -213,27 +227,145 @@ pub(crate) fn simpson<T: Elem>(
     total
 }
 
-macro_rules! cumulative {
-    ($t:ty, $name:ident) => {
-        #[doc = concat!("Running trapezoid integral of the samples `y` (spacing `h`, `",
-            stringify!($t), "`): `out[0] = 0`, `out[i] = out[i - 1] + h (y[i-1] + y[i]) / 2`.\n\n",
-            "A prefix sum: each value depends on the previous one, so it runs as one ",
-            "sequential loop (the same bits everywhere); vectorizing it would mean a ",
-            "different, tier-dependent addition order. `Compensated` carries the rounding ",
-            "errors (two-sum) and adds them back into every output.",
-            "\n\n# Panics\nIf `out.len() != y.len()`.")]
-        pub fn $name(y: &[$t], h: $t, sum: Summation, out: &mut [$t]) {
-            assert_eq!(y.len(), out.len(), concat!(stringify!($name), ": lengths"));
-            let mut acc = Acc::new(sum == Summation::Compensated);
-            let half = f64::from(h) * 0.5;
-            for i in 0..y.len() {
-                if i > 0 {
-                    acc.add(half * (f64::from(y[i - 1]) + f64::from(y[i])));
+/// The running trapezoid integral of `$y` (spacing `$h`, an `f64`) into
+/// `$out` with binding `B` (`f64` lanes, `16 % LANES == 0`, plus
+/// `shift_up(prev, v, s)`: the lanes of `v` moved up by `s < LANES`, the
+/// top `s` lanes of `prev` coming in at the bottom). The order, the same
+/// for every binding (see the module docs, "Cumulative order"):
+///
+/// 1. increments `d[i] = (h/2) (y[i-1] + y[i])`, 16 per block (the last
+///    block zero-padded);
+/// 2. an inclusive prefix of the block by the fixed Hillis-Steele tree:
+///    for `s` = 1, 2, 4, 8, `v[j] = v[j] + v[j - s]` for `j >= s`;
+/// 3. `out[i] = carry + v[j]`; the carry becomes the block's last output.
+///
+/// `$COMP` makes every addition a two-sum (6 operations) and carries the
+/// errors: `e[j] = (e[j] + e[j - s]) + err` in the tree, and
+/// `out = t + ((carry_e + e[j]) + err)` where `carry_s + v[j] = t + err`.
+macro_rules! cumulative_scan {
+    ($($b:ident)::+ ; $COMP:ident; $y:expr, $h:expr, $out:expr) => {{
+        use $($b)::+ as b;
+        const L: usize = b::LANES;
+        const K: usize = 16 / L;
+        let (y, out) = ($y, $out);
+        let h: f64 = $h;
+        let half = b::splat(h * 0.5);
+        let zero = b::splat(0.0);
+        if let Some(o) = out.first_mut() {
+            *o = $crate::lanes::Elem::put(0.0);
+        }
+        let (mut cs, mut ce) = (zero, zero);
+        let mut i = 1;
+        while i < y.len() {
+            let n = (y.len() - i).min(16);
+            let (mut v, mut e) = ([zero; K], [zero; K]);
+            if n == 16 {
+                let blk = y[i - 1..].first_chunk::<17>().unwrap();
+                for k in 0..K {
+                    let lo = b::load(&core::array::from_fn(|j| $crate::lanes::Elem::get(blk[k * L + j])));
+                    let hi = b::load(&core::array::from_fn(|j| $crate::lanes::Elem::get(blk[k * L + j + 1])));
+                    v[k] = b::mul(half, b::add(lo, hi));
                 }
-                out[i] = <$t as Elem>::put(acc.value());
+            } else {
+                for k in 0..K {
+                    let m = n.saturating_sub(k * L).min(L);
+                    if m > 0 {
+                        let j = i + k * L;
+                        let lo = b::load(&$crate::lanes::chunk::<_, L>(y, j - 1, m));
+                        let hi = b::load(&$crate::lanes::chunk::<_, L>(y, j, m));
+                        v[k] = b::mul(half, b::add(lo, hi));
+                    }
+                }
+            }
+            $crate::calculus::integrate::scan_step!(b; $COMP; v, e, zero, 1);
+            $crate::calculus::integrate::scan_step!(b; $COMP; v, e, zero, 2);
+            $crate::calculus::integrate::scan_step!(b; $COMP; v, e, zero, 4);
+            $crate::calculus::integrate::scan_step!(b; $COMP; v, e, zero, 8);
+            let (mut ts, mut te) = (zero, zero);
+            let mut r = [zero; K];
+            for k in 0..K {
+                if $COMP {
+                    let t = b::add(cs, v[k]);
+                    let bp = b::sub(t, cs);
+                    let err = b::add(b::sub(cs, b::sub(t, bp)), b::sub(v[k], bp));
+                    let c = b::add(b::add(ce, e[k]), err);
+                    r[k] = b::add(t, c);
+                    (ts, te) = (t, c);
+                } else {
+                    r[k] = b::add(cs, v[k]);
+                    ts = r[k];
+                }
+            }
+            if n == 16 {
+                let o = out[i..].first_chunk_mut::<16>().unwrap();
+                for k in 0..K {
+                    let w = b::store(r[k]);
+                    for j in 0..L {
+                        o[k * L + j] = $crate::lanes::Elem::put(w[j]);
+                    }
+                }
+            } else {
+                for k in 0..K {
+                    let m = n.saturating_sub(k * L).min(L);
+                    if m > 0 {
+                        $crate::lanes::put(out, i + k * L, m, b::store(r[k]));
+                    }
+                }
+            }
+            cs = b::splat(b::store(ts)[L - 1]);
+            ce = b::splat(b::store(te)[L - 1]);
+            i += n;
+        }
+    }};
+}
+#[cfg_attr(
+    not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")),
+    allow(unused_imports, reason = "used by the SIMD kernels")
+)]
+pub(crate) use cumulative_scan;
+
+/// One level of [`cumulative_scan!`]'s tree: `v[j] += v[j - $s]` over the
+/// `K` vectors `$v` (errors `$e` if compensated), written out per level so
+/// every index is a constant.
+macro_rules! scan_step {
+    ($b:ident; $COMP:ident; $v:ident, $e:ident, $zero:ident, $s:literal) => {{
+        const S: usize = $s;
+        let (pv, pe) = ($v, $e);
+        for k in 0..K {
+            let (sv, se) = if S >= L {
+                let q = S / L;
+                if k >= q { (pv[k - q], pe[k - q]) } else { ($zero, $zero) }
+            } else {
+                let (qv, qe) = if k > 0 { (pv[k - 1], pe[k - 1]) } else { ($zero, $zero) };
+                ($b::shift_up(qv, pv[k], S), $b::shift_up(qe, pe[k], S))
+            };
+            if $COMP {
+                let t = $b::add(pv[k], sv);
+                let bp = $b::sub(t, pv[k]);
+                let err = $b::add($b::sub(pv[k], $b::sub(t, bp)), $b::sub(sv, bp));
+                $e[k] = $b::add($b::add(pe[k], se), err);
+                $v[k] = t;
+            } else {
+                $v[k] = $b::add(pv[k], sv);
             }
         }
-    };
+    }};
 }
-cumulative!(f64, cumulative_trapezoid_f64);
-cumulative!(f32, cumulative_trapezoid_f32);
+#[cfg_attr(
+    not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")),
+    allow(unused_imports, reason = "used by the SIMD kernels")
+)]
+pub(crate) use scan_step;
+
+/// The scalar binding with the (unused: one lane) `shift_up`.
+mod scan_scalar {
+    pub(crate) use crate::poly::f64s::*;
+    pub(crate) fn shift_up(_: f64, v: f64, _: usize) -> f64 {
+        v
+    }
+}
+
+/// [`cumulative_scan!`] on the scalar binding: the portable path.
+pub(crate) fn cumulative_scalar<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+    cumulative_scan!(scan_scalar; COMP; y, h, out);
+}

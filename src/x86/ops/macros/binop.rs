@@ -492,12 +492,43 @@ macro_rules! simd_binop_fixed {
 /// to nothing so call sites need no `#[cfg]` of their own.
 #[cfg(feature = "wider-bus-lift")]
 macro_rules! simd_binop_lifted {
+	// The elements after the last pair: scalar, or (with `masked_tail`, for
+	// a lift into AVX-512) one plain vector and one masked one, so the lift
+	// has no scalar loop for LLVM to vectorize with `zmm` registers.
+	(@tail () $a:ident, $b:ident, $out:ident, $n:ident, $done:ident,
+	 $width:literal, $Vec:ty, $loadu:path, $storeu:path, $intrinsic:path, $scalar:expr, $Elem:ty) => {
+		let op: fn($Elem, $Elem) -> $Elem = $scalar;
+		for j in $done..$n {
+			$out[j] = op($a[j], $b[j]);
+		}
+	};
+	(@tail ($mload:path, $mstore:path, $M:ty) $a:ident, $b:ident, $out:ident, $n:ident, $done:ident,
+	 $width:literal, $Vec:ty, $loadu:path, $storeu:path, $intrinsic:path, $scalar:expr, $Elem:ty) => {
+		let mut j = $done;
+		// SAFETY: `j + $width <= n` for the whole vector; the masked one
+		// touches only the lanes below `n`.
+		unsafe {
+			if $n - j >= $width {
+				let va: $Vec = $loadu($a.as_ptr().add(j).cast());
+				let vb: $Vec = $loadu($b.as_ptr().add(j).cast());
+				$storeu($out.as_mut_ptr().add(j).cast(), $intrinsic(va, vb));
+				j += $width;
+			}
+			if j < $n {
+				let m = ((1u32 << ($n - j)) - 1) as $M;
+				let va: $Vec = $mload(m, $a.as_ptr().add(j).cast());
+				let vb: $Vec = $mload(m, $b.as_ptr().add(j).cast());
+				$mstore($out.as_mut_ptr().add(j).cast(), m, $intrinsic(va, vb));
+			}
+		}
+	};
 	(
 		token = $Token:ty, vis = $vis:vis, lift_target_feature = $lift_tf:literal,
 		lifted_fn = $lifted_fn:ident, lift_proof = $LiftProof:ty,
 		width = $width:literal, elem = $Elem:ty, vec = $Vec:ty,
 		loadu = $loadu:path, storeu = $storeu:path, intrinsic = $intrinsic:path,
 		scalar = $scalar:expr,
+		$(masked_tail = ($mload:path, $mstore:path, $M:ty),)?
 		lifted_doc = $lifted_doc:literal,
 	) => {
 		const _: () = {
@@ -528,11 +559,9 @@ macro_rules! simd_binop_lifted {
 						$storeu(out.as_mut_ptr().add(base1).cast(), vr1);
 					}
 				}
-				let op: fn($Elem, $Elem) -> $Elem = $scalar;
 				let done = pairs * PAIR;
-				for j in done..n {
-					out[j] = op(a[j], b[j]);
-				}
+				simd_binop_lifted!(@tail ($($mload, $mstore, $M)?) a, b, out, n, done,
+					$width, $Vec, $loadu, $storeu, $intrinsic, $scalar, $Elem);
 			}
 
 			impl $Token {
@@ -562,6 +591,7 @@ macro_rules! simd_binop_lifted {
 		width = $width:literal, elem = $Elem:ty, vec = $Vec:ty,
 		loadu = $loadu:path, storeu = $storeu:path, intrinsic = $intrinsic:path,
 		scalar = $scalar:expr,
+		$(masked_tail = ($mload:path, $mstore:path, $M:ty),)?
 		lifted_doc = $lifted_doc:literal,
 	) => {
 		simd_binop_lifted! {
@@ -570,6 +600,7 @@ macro_rules! simd_binop_lifted {
 			width = $width, elem = $Elem, vec = $Vec,
 			loadu = $loadu, storeu = $storeu, intrinsic = $intrinsic,
 			scalar = $scalar,
+			$(masked_tail = ($mload, $mstore, $M),)?
 			lifted_doc = $lifted_doc,
 		}
 	};

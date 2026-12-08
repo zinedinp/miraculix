@@ -77,7 +77,7 @@ fn matches_native_f16_f32_bits() {
     // bf16 = top 16 bits of f32 with RNE
     for &x in &[
         0.1f32,
-        -3.14159,
+        -std::f32::consts::PI,
         1e-40,
         1e30,
         65504.0,
@@ -85,7 +85,7 @@ fn matches_native_f16_f32_bits() {
         1.0 + 3.0 / 256.0,
     ] {
         let b = x.to_bits();
-        let want = ((b + 0x7FFF + ((b >> 16) & 1)) >> 16) as u32;
+        let want = (b + 0x7FFF + ((b >> 16) & 1)) >> 16;
         assert_eq!(MiniFloat::Bf16.encode(x, Overflow::Special), want, "{x}");
     }
 }
@@ -362,10 +362,10 @@ fn arm_fp8_hardware_matches_scalar() {
         let codes: Vec<u8> = (0..=255).collect();
         let mut dec = vec![0.0f32; 256];
         t.fp8_to_f32_slice(hw, &codes, &mut dec);
-        for i in 0..256 {
-            let w = f.decode(i as u32);
+        for (i, d) in (0u32..).zip(&dec) {
+            let w = f.decode(i);
             assert!(
-                dec[i].to_bits() == w.to_bits() || (dec[i].is_nan() && w.is_nan()),
+                d.to_bits() == w.to_bits() || (d.is_nan() && w.is_nan()),
                 "{f:?} {i:#x}"
             );
         }
@@ -416,7 +416,7 @@ fn bfp_word(rng: &mut Xs, row: u32) -> u32 {
     if kind == 1 {
         return (u >> 8) as u32 & 0x807F_FFFF;
     }
-    if kind == 2 && row % 97 == 0 {
+    if kind == 2 && row.is_multiple_of(97) {
         return (u >> 8) as u32 | 0x7F80_0000;
     }
     let base = 120 + row % 20;

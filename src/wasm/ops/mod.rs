@@ -1,6 +1,6 @@
 //! # Token-gated SIMD ops (wasm32)
 //!
-//! Same shape as [`crate::x86::ops`] and `aarch64::ops`: each proposal is a
+//! Same shape as `crate::x86::ops` and `aarch64::ops`: each proposal is a
 //! zero-sized **token**. Get one with `Token::detect()` (or
 //! `from_features`), then call methods on it.
 //!

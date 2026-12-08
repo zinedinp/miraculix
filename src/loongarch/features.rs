@@ -95,23 +95,25 @@ pub struct FeatureSet(u128);
 impl FeatureSet {
     /// Host via `AT_HWCAP` (Linux/Android) or compile-time cfg (else).
     pub fn detect() -> Self {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            let aux = AuxVal::read();
-            let mut set = 0u128;
-            for &feature in Feature::ALL {
-                if aux.supports(feature) {
-                    set |= 1 << feature.bit();
-                }
-            }
-            return Self(set);
-        }
+        Self::host()
+    }
 
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            // Fail-closed compile-time only (bare-metal, other OS).
-            Self::compile_time()
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn host() -> Self {
+        let aux = AuxVal::read();
+        let mut set = 0u128;
+        for &feature in Feature::ALL {
+            if aux.supports(feature) {
+                set |= 1 << feature.bit();
+            }
         }
+        Self(set)
+    }
+
+    /// Fail-closed compile-time only (bare-metal, other OS).
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn host() -> Self {
+        Self::compile_time()
     }
 
     /// Bits the compile flags guarantee (`-C target-feature`, `target-cpu`).

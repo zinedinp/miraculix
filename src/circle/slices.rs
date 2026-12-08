@@ -13,10 +13,8 @@
     )
 )]
 
-pub(crate) use crate::lanes::{chunk, put};
-
 /// The sin/cos slice loop over binding `B` (a `crate::poly` binding with the
-/// lane ops of `circle::scalar::lanes`). `$F`, `$S`, `$C`, `$RAD` are the
+/// lane ops of `circle::scalar::lanes` and `crate::lanes::part_io!`). `$F`, `$S`, `$C`, `$RAD` are the
 /// const generics of the calling kernel (fused, write sin, write cos,
 /// radians).
 macro_rules! trig_slices {
@@ -30,13 +28,17 @@ macro_rules! trig_slices {
         let mut i = 0;
         while i < a.len() {
             let n = (a.len() - i).min(L);
-            let x = b::load(&$crate::circle::slices::chunk::<_, L>(a, i, n));
-            let (s, c) = $crate::circle::kernel::trig_eval!(b; $fam; $RAD, u, x);
+            let x = b::load_part(a, i, n);
+            let (s, c) = if $crate::lanes::narrow(a) {
+                $crate::circle::kernel::trig_eval_f32!(b; $fam; $RAD, u, x)
+            } else {
+                $crate::circle::kernel::trig_eval!(b; $fam; $RAD, u, x)
+            };
             if $S {
-                $crate::circle::slices::put(sin, i, n, b::store(s));
+                b::store_part(sin, i, n, s);
             }
             if $C {
-                $crate::circle::slices::put(cos, i, n, b::store(c));
+                b::store_part(cos, i, n, c);
             }
             if b::any(b::not_lt(b::abs(x), lim)) {
                 $crate::circle::scalar::trig_fixup::<_, $F, $S, $C>(a, unit, sin, cos, i, n);
@@ -58,9 +60,9 @@ macro_rules! wrap_slices {
         let mut i = 0;
         while i < a.len() {
             let n = (a.len() - i).min(L);
-            let x = b::load(&$crate::circle::slices::chunk::<_, L>(a, i, n));
+            let x = b::load_part(a, i, n);
             let r = $crate::circle::wrap::wrap_eval!(b; $RAD, u, x);
-            $crate::circle::slices::put(out, i, n, b::store(r));
+            b::store_part(out, i, n, r);
             if b::any(b::not_lt(b::abs(x), lim)) {
                 $crate::circle::scalar::wrap_fixup(a, unit, out, i, n);
             }
@@ -91,13 +93,14 @@ macro_rules! circle_api {
             sin_f64_fma sin_f64_fma_with cos_f64_fma cos_f64_fma_with
             sin_cos_f64_fma sin_cos_f64_fma_with);
         $crate::circle::slices::circle_api!(@trig $tier, $best, $trig, f32, false,
-            "Computed in `f64` (the unfused `f64` path) and rounded once: \
-             error <= 0.5 + 2^-28 ulp, bit-identical on every CPU.",
+            "Computed in `f64` lanes with a reduction and kernel sized for `f32` \
+             arguments, then rounded once: **correctly rounded** for every `f32` \
+             (checked exhaustively), bit-identical on every CPU.",
             sin_f32 sin_f32_with cos_f32 cos_f32_with sin_cos_f32 sin_cos_f32_with);
         $crate::circle::slices::circle_api!(@trig $tier, $best, $trig, f32, true,
-            concat!("Computed with the fused `f64` path (", $ft, ", else \
-             software `fma`) and rounded once: error <= 0.5 + 2^-28 ulp, \
-             bit-identical across tiers within the fused family."),
+            concat!("As the unfused `f32` family with FMA in the polynomials (", $ft, ", \
+             else software `fma`), rounded once: correctly rounded for every `f32` \
+             (checked exhaustively), bit-identical across tiers within the fused family."),
             sin_f32_fma sin_f32_fma_with cos_f32_fma cos_f32_fma_with
             sin_cos_f32_fma sin_cos_f32_fma_with);
         $crate::circle::slices::circle_api!(@wrap $tier, $best, $wrap, f64, wrap_f64, wrap_f64_with);

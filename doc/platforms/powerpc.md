@@ -40,6 +40,7 @@ decides. Both are cached once per process
 | `class::PowerCore::detect()` | core family from the PVR (Gekko, 750CL, Espresso, G4, G5, Cell, Xenon, POWER7-11, Microwatt) |
 | `class::pvr()` | raw PVR: Linux (kernel-emulated, costs a trap) and bare metal only |
 | `class::cache_line_bytes()` | 32 (750, G4) or 128 (G5, Cell, Xenon, POWER); `AT_DCACHEBSIZE` on Linux |
+| `calculus` (`nightly-altivec`, `powerpc64`) | `crate::calculus` with `_with(Option<Altivec>, ..)` forms: `f32` polynomials on AltiVec (`vmaddfp` for `_fma`), guarded against `VSCR[NJ]` flushing so the bits match every other target; `f64` polynomials, sums and the cumulative trapezoid scalar (`core::arch` exposes no `f64` vector arithmetic). `sin`/`cos` use the portable `crate::circle` (it computes in `f64` lanes) |
 | `class::threads_per_core()` | SMT width from sysfs (Linux) |
 | `class::cache_geometry(level)` | L1d / L2 / L3 size, line, ways from auxv (Linux) |
 

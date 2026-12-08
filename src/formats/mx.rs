@@ -63,7 +63,7 @@ impl MxElem {
     /// Bytes of element data per block of `block` elements (`block * bits` must be a multiple of 8).
     pub const fn block_bytes_for(self, block: usize) -> usize {
         assert!(
-            block * self.bits() % 8 == 0,
+            (block * self.bits()).is_multiple_of(8),
             "block * bits must be a multiple of 8"
         );
         block * self.bits() / 8
@@ -130,7 +130,7 @@ pub fn mx_dequantize_block(
     data: &[u8],
     out: &mut [f32],
 ) {
-    assert!(block > 0 && out.len() % block == 0);
+    assert!(block > 0 && out.len().is_multiple_of(block));
     let blocks = out.len() / block;
     let bb = elem.block_bytes_for(block);
     assert!(scales.len() >= blocks && data.len() >= blocks * bb);
@@ -169,7 +169,7 @@ pub fn mx_quantize_block(
     scales: &mut [u8],
     data: &mut [u8],
 ) {
-    assert!(block > 0 && src.len() % block == 0);
+    assert!(block > 0 && src.len().is_multiple_of(block));
     let blocks = src.len() / block;
     let bb = elem.block_bytes_for(block);
     assert!(scales.len() >= blocks && data.len() >= blocks * bb);
@@ -221,7 +221,7 @@ pub fn nvfp4_dequantize(scales: &[u8], tensor_scale: f32, data: &[u8], out: &mut
     assert_eq!(out.len() % NVFP4_BLOCK, 0);
     let blocks = out.len() / NVFP4_BLOCK;
     assert!(scales.len() >= blocks && data.len() >= blocks * NVFP4_BLOCK / 2);
-    for (b, ob) in out.chunks_exact_mut(NVFP4_BLOCK).enumerate() {
+    for (b, ob) in out.as_chunks_mut::<NVFP4_BLOCK>().0.iter_mut().enumerate() {
         let s = MiniFloat::E4M3Fn.decode(scales[b] as u32) * tensor_scale;
         let d = &data[b * 8..(b + 1) * 8];
         for (i, o) in ob.iter_mut().enumerate() {
@@ -238,7 +238,7 @@ pub fn nvfp4_quantize(src: &[f32], tensor_scale: f32, scales: &mut [u8], data: &
     assert_eq!(src.len() % NVFP4_BLOCK, 0);
     let blocks = src.len() / NVFP4_BLOCK;
     assert!(scales.len() >= blocks && data.len() >= blocks * NVFP4_BLOCK / 2);
-    for (b, sb) in src.chunks_exact(NVFP4_BLOCK).enumerate() {
+    for (b, sb) in src.as_chunks::<NVFP4_BLOCK>().0.iter().enumerate() {
         let amax = sb
             .iter()
             .fold(0.0f32, |m, v| if v.abs() > m { v.abs() } else { m });

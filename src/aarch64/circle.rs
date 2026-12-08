@@ -31,6 +31,7 @@ mod neon {
     #[allow(unused_imports, reason = "the full op set")]
     pub(crate) use crate::aarch64::poly::neon_f64::*;
     pub(crate) type M = uint64x2_t;
+    crate::lanes::part_io!("neon");
     #[inline]
     #[target_feature(enable = "neon")]
     pub(crate) fn abs(v: float64x2_t) -> float64x2_t {
@@ -91,6 +92,10 @@ mod neon {
     pub(crate) fn quad(big: float64x2_t) -> (M, M) {
         let q = vreinterpretq_u64_f64(big);
         (vtstq_u64(q, vdupq_n_u64(1)), vtstq_u64(q, vdupq_n_u64(2)))
+    }
+    #[inline]
+    pub(crate) fn rem_pow2(_: float64x2_t, _: f64) -> Option<float64x2_t> {
+        None
     }
 }
 

@@ -5,7 +5,9 @@
 //! scalar path (software `fma` for the fused family).
 
 use super::ops::neon::neon::Neon;
-use crate::calculus::integrate::{Sums, lane_sums, sums_scalar};
+use crate::calculus::integrate::{
+    Sums, cumulative_scalar, cumulative_scan, lane_sums, sums_scalar,
+};
 use crate::calculus::slices::poly_slices;
 use crate::lanes::Elem;
 
@@ -48,5 +50,36 @@ pub(crate) fn sums_with<T: Elem, const COMP: bool>(neon: Option<Neon>, a: &[T]) 
         // SAFETY: as above.
         Some(_) => unsafe { k::<T, COMP>(a) },
         None => sums_scalar::<T, COMP>(a),
+    }
+}
+
+/// `shift_up` (see `cumulative_scan!`) over `neon_f64`.
+#[allow(dead_code, reason = "a binding is a complete op set")]
+mod scan {
+    pub(crate) use crate::aarch64::poly::neon_f64::*;
+    use core::arch::aarch64::*;
+    /// `s` = 1: `[prev[1], v[0]]` (`ext`).
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub(crate) fn shift_up(prev: float64x2_t, v: float64x2_t, _s: usize) -> float64x2_t {
+        vextq_f64::<1>(prev, v)
+    }
+}
+
+/// The cumulative trapezoid (`crate::calculus::integrate::cumulative_scan!`).
+pub(crate) fn cumulative_with<T: Elem, const COMP: bool>(
+    neon: Option<Neon>,
+    y: &[T],
+    h: f64,
+    out: &mut [T],
+) {
+    #[target_feature(enable = "neon")]
+    fn k<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
+        cumulative_scan!(scan; COMP; y, h, out);
+    }
+    match neon {
+        // SAFETY: as above.
+        Some(_) => unsafe { k::<T, COMP>(y, h, out) },
+        None => cumulative_scalar::<T, COMP>(y, h, out),
     }
 }

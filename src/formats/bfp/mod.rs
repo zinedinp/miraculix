@@ -32,7 +32,7 @@
 //! | Module | Contents |
 //! |---|---|
 //! | `scalar` | Portable rows: the reference every SIMD path is tested against |
-//! | `x86` | AVX-512 (x86-64-v4): one row per `zmm` for encode and both decodes; [`crate::x86::bundles::V4`] token methods |
+//! | `x86` | AVX-512 (x86-64-v4): one row per `zmm` for encode and both decodes; `crate::x86::bundles::V4` token methods |
 //!
 //! On RISC-V with `V` encoding runs one row per vector loop trip
 //! (`Rvv::bfp_encode_rows`); decoding is portable there.
@@ -85,7 +85,8 @@ fn check_decode(elem: BfpElem, exps: usize, data: usize, out: usize) {
 
 #[cfg(target_arch = "x86_64")]
 fn v4() -> Option<crate::x86::bundles::V4> {
-    crate::x86::bundles::V4::detect()
+    // An automatic choice, so it follows `x86::vector_width`.
+    crate::x86::bundles::V4::from_features(crate::x86::dispatch_features())
 }
 
 /// Encodes `f32` rows. `src.len()` must be a multiple of [`BFP_ROW`];

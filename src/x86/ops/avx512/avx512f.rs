@@ -2113,7 +2113,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x16`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x16`](Self::cmpgt_i32x16).
     #[inline]
     pub fn cmplt_i32x16(self, a: [i32; 16], b: [i32; 16]) -> [i32; 16] {
         self.cmpgt_i32x16(b, a)
@@ -2127,7 +2127,7 @@ impl Avx512f {
         self.cmpgt_i32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x16`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i32x16`](Self::cmpgt_i32x16).
     #[inline]
     pub fn cmple_i32x16(self, a: [i32; 16], b: [i32; 16]) -> [i32; 16] {
         let gt = self.cmpgt_i32x16(a, b);
@@ -2145,7 +2145,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x16`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x16`](Self::cmplt_i32x16).
     #[inline]
     pub fn cmpge_i32x16(self, a: [i32; 16], b: [i32; 16]) -> [i32; 16] {
         let lt = self.cmplt_i32x16(a, b);
@@ -2163,7 +2163,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x16`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x16`](Self::cmpgt_u32x16).
     #[inline]
     pub fn cmplt_u32x16(self, a: [u32; 16], b: [u32; 16]) -> [u32; 16] {
         self.cmpgt_u32x16(b, a)
@@ -2177,7 +2177,7 @@ impl Avx512f {
         self.cmpgt_u32_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x16`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u32x16`](Self::cmpgt_u32x16).
     #[inline]
     pub fn cmple_u32x16(self, a: [u32; 16], b: [u32; 16]) -> [u32; 16] {
         let gt = self.cmpgt_u32x16(a, b);
@@ -2195,7 +2195,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x16`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x16`](Self::cmplt_u32x16).
     #[inline]
     pub fn cmpge_u32x16(self, a: [u32; 16], b: [u32; 16]) -> [u32; 16] {
         let lt = self.cmplt_u32x16(a, b);
@@ -2570,7 +2570,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x8`].
+    /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x8`](Self::cmpgt_i64x8).
     #[inline]
     pub fn cmplt_i64x8(self, a: [i64; 8], b: [i64; 8]) -> [i64; 8] {
         self.cmpgt_i64x8(b, a)
@@ -2584,7 +2584,7 @@ impl Avx512f {
         self.cmpgt_i64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x8`].
+    /// Lane less-equal mask (all-1s if `a<=b`): bitwise NOT of [`cmpgt_i64x8`](Self::cmpgt_i64x8).
     #[inline]
     pub fn cmple_i64x8(self, a: [i64; 8], b: [i64; 8]) -> [i64; 8] {
         let gt = self.cmpgt_i64x8(a, b);
@@ -2602,7 +2602,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x8`].
+    /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x8`](Self::cmplt_i64x8).
     #[inline]
     pub fn cmpge_i64x8(self, a: [i64; 8], b: [i64; 8]) -> [i64; 8] {
         let lt = self.cmplt_i64x8(a, b);
@@ -2620,7 +2620,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x8`].
+    /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x8`](Self::cmpgt_u64x8).
     #[inline]
     pub fn cmplt_u64x8(self, a: [u64; 8], b: [u64; 8]) -> [u64; 8] {
         self.cmpgt_u64x8(b, a)
@@ -2634,7 +2634,7 @@ impl Avx512f {
         self.cmpgt_u64_slice(b, a, out);
     }
 
-    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x8`].
+    /// Lane less-equal mask, unsigned: bitwise NOT of [`cmpgt_u64x8`](Self::cmpgt_u64x8).
     #[inline]
     pub fn cmple_u64x8(self, a: [u64; 8], b: [u64; 8]) -> [u64; 8] {
         let gt = self.cmpgt_u64x8(a, b);
@@ -2652,7 +2652,7 @@ impl Avx512f {
         }
     }
 
-    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x8`].
+    /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x8`](Self::cmplt_u64x8).
     #[inline]
     pub fn cmpge_u64x8(self, a: [u64; 8], b: [u64; 8]) -> [u64; 8] {
         let lt = self.cmplt_u64x8(a, b);

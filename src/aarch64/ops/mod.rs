@@ -1,6 +1,6 @@
 //! # Token-gated SIMD ops (AArch64)
 //!
-//! Same shape as [`crate::x86::ops`] and [`crate::aarch32::ops`]: each
+//! Same shape as `crate::x86::ops` and `crate::aarch32::ops`: each
 //! extension is a zero-sized **token** (e.g. [`Neon`](neon::neon::Neon)). You
 //! only get one after a real capability check. Call methods on the token; they
 //! are safe because the token proves the feature is live.
@@ -22,7 +22,7 @@
 //! | `Token::from_features(set)` | You already have [`super::detect_features`] |
 //!
 //! Detect on demand, not cached, not auto-dispatched (same policy as
-//! [`crate::x86::ops`]). For whole-buffer work that picks the tier for you,
+//! `crate::x86::ops`). For whole-buffer work that picks the tier for you,
 //! use [`super::auto_up`] instead.
 //!
 //! ## Layout

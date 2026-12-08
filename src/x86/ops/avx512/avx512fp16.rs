@@ -560,7 +560,7 @@ fp16_ternop_128!(
 );
 
 /// `fmaddsub_ph`/`fmsubadd_ph` alternate add/sub per lane index, so they don't
-/// fit [`simd_ternop`]'s uniform-per-lane `scalar` closure: hand-written here.
+/// fit `simd_ternop`'s uniform-per-lane `scalar` closure: hand-written here.
 impl Avx512Fp16 {
     /// Even lanes: `a*b - c`; odd lanes: `a*b + c`, HW fused (`vfmaddsubph`, 512-bit).
     #[inline]
@@ -996,7 +996,7 @@ simd_cvt! {
     in_elem = i32, in_vec = __m512i, in_loadu = crate::x86::arch::_mm512_loadu_si512,
     out_elem = u16, out_vec = __m256h, out_storeu = storeu_ph256,
     intrinsic = _mm512_cvtepi32_ph,
-    fixed_doc = "`i32` to FP16, round-to-nearest-even (`vcvtdq2ph`, 512-bit). See [`Avx512Fp16::i32x4_to_ph`] for the 128-bit carrier-padding case.",
+    fixed_doc = "`i32` to FP16, round-to-nearest-even (`vcvtdq2ph`, 512-bit). See [`Avx512Fp16Vl::i32x4_to_ph`] for the 128-bit carrier-padding case.",
 }
 
 simd_cvt_narrow! {
@@ -1026,7 +1026,7 @@ simd_cvt! {
     in_elem = u32, in_vec = __m512i, in_loadu = crate::x86::arch::_mm512_loadu_si512,
     out_elem = u16, out_vec = __m256h, out_storeu = storeu_ph256,
     intrinsic = _mm512_cvtepu32_ph,
-    fixed_doc = "`u32` to FP16, round-to-nearest-even (`vcvtudq2ph`, 512-bit). See [`Avx512Fp16::i32x4_to_ph`] for the 128-bit carrier-padding case.",
+    fixed_doc = "`u32` to FP16, round-to-nearest-even (`vcvtudq2ph`, 512-bit). See [`Avx512Fp16Vl::i32x4_to_ph`] for the 128-bit carrier-padding case.",
 }
 
 simd_cvt_widen! {
@@ -1471,7 +1471,7 @@ simd_cvt_narrow! {
     in_elem = f32, in_vec = __m128, in_loadu = crate::x86::arch::_mm_loadu_ps,
     out_elem = u16, out_vec = __m128h, out_storeu = storeu_ph128,
     intrinsic = _mm_cvtxps_ph,
-    fixed_doc = "`f32` to FP16 (`vcvtps2phx`, 128-bit), into the low 4 lanes of an 8-lane `__m128h` carrier, upper lanes zeroed. Distinct instruction from F16C's `cvtps_ph` (no immediate rounding control, MXCSR/SAE-based instead) - see [`super::avx::f16c::F16c`].",
+    fixed_doc = "`f32` to FP16 (`vcvtps2phx`, 128-bit), into the low 4 lanes of an 8-lane `__m128h` carrier, upper lanes zeroed. Distinct instruction from F16C's `cvtps_ph` (no immediate rounding control, MXCSR/SAE-based instead) - see [`F16c`](crate::x86::ops::avx::f16c::F16c).",
 }
 
 simd_cvt! {
@@ -1491,7 +1491,7 @@ simd_cvt! {
     in_elem = f32, in_vec = __m512, in_loadu = crate::x86::arch::_mm512_loadu_ps,
     out_elem = u16, out_vec = __m256h, out_storeu = storeu_ph256,
     intrinsic = _mm512_cvtxps_ph,
-    fixed_doc = "`f32` to FP16 (`vcvtps2phx`, 512-bit). See [`Avx512Fp16::f32x4_to_ph_x`].",
+    fixed_doc = "`f32` to FP16 (`vcvtps2phx`, 512-bit). See [`Avx512Fp16Vl::f32x4_to_ph_x`].",
 }
 
 simd_cvt_widen! {
@@ -1501,7 +1501,7 @@ simd_cvt_widen! {
     in_elem = u16, in_vec = __m128h, in_loadu = loadu_ph128,
     out_elem = f32, out_vec = __m128, out_storeu = crate::x86::arch::_mm_storeu_ps,
     intrinsic = _mm_cvtxph_ps,
-    fixed_doc = "FP16 to `f32` (`vcvtph2psx`, 128-bit), low 4 lanes of the `__m128h` carrier. Distinct instruction from F16C's `cvtph_ps` - see [`super::avx::f16c::F16c`].",
+    fixed_doc = "FP16 to `f32` (`vcvtph2psx`, 128-bit), low 4 lanes of the `__m128h` carrier. Distinct instruction from F16C's `cvtph_ps` - see [`F16c`](crate::x86::ops::avx::f16c::F16c).",
 }
 
 simd_cvt! {
@@ -1521,7 +1521,7 @@ simd_cvt! {
     in_elem = u16, in_vec = __m256h, in_loadu = loadu_ph256,
     out_elem = f32, out_vec = __m512, out_storeu = crate::x86::arch::_mm512_storeu_ps,
     intrinsic = _mm512_cvtxph_ps,
-    fixed_doc = "FP16 to `f32` (`vcvtph2psx`, 512-bit). See [`Avx512Fp16::ph_to_f32x4_x`].",
+    fixed_doc = "FP16 to `f32` (`vcvtph2psx`, 512-bit). See [`Avx512Fp16Vl::ph_to_f32x4_x`].",
 }
 
 simd_cvt_imm! {
