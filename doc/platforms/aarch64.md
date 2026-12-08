@@ -48,7 +48,14 @@ use `SveVl256::detect()` to take SVE only where it is actually wider.
 ## Reductions
 
 `aarch64::reduce` has the same names and rules as `x86::reduce`
-(`reduce_sum_f32`, `argmax_f32`, `topk_f32`, `dot_f32`, `exp_f32`, ...).
+(`reduce_sum_f32`, `argmax_f32`, `topk_f32`, `dot_f32`, `exp_f32`, ...),
+including `sin_*`, `cos_*`, `sin_cos_*`, `wrap_*` (with an angle unit, `f32`
+and `f64`, unfused and `_fma` via `fmla`) and the calculus kernels
+(`poly_eval_*`, `trapezoid_*`, `simpson_*`), Neon with two `f64` lanes (four
+`f32` lanes for polynomials). Results are bit-identical to the x86 tiers and
+the portable `circle` / `calculus` functions; accuracy and contracts are in
+[modules.md](../modules.md#circle). Not run on hardware here: type-checked
+with `-Zbuild-std`, and the code is the same macros the x86 tests run.
 Each has a `*_with(neon, ..)` twin: pass `Neon::detect()` once, or `None` for
 the portable path.
 

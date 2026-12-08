@@ -13,6 +13,14 @@ pub mod features;
 /// (unlike `core::arch::arm`'s, which gate `aarch32::ops` behind
 /// `nightly-arm-neon`).
 pub mod ops;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+pub(crate) mod poly;
+
+/// Circle-function kernels (sin, cos, wrap) behind `reduce::sin_f64` & co.
+mod circle;
+
+/// Calculus kernels (polynomials, integration sums) behind `reduce::poly_eval_f64` & co.
+mod calculus;
 pub mod reduce;
 pub mod shortpath;
 pub mod tiers;

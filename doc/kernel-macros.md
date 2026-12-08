@@ -173,3 +173,55 @@ Multi-bound lists (`T: A + B`) and `where` clauses are not supported.
 Use the next wider macro your first parameter proves, or open a PR that adds
 a named macro, its marker, and the token types that prove it (in
 `x86::fn_macros::__private`).
+
+## Crate-internal: the polynomial macro `poly!`
+
+The library's own math kernels (`exp`, the circle functions, the calculus
+polynomials) evaluate polynomials through one macro, `poly!` in
+`src/poly.rs`. It is **not exported**: its bindings are `#[target_feature]`
+functions, so a public macro would hand callers that feature and the `unsafe`
+needed to call it outside such a function, which the token-gated API exists to
+avoid. This section is for contributors.
+
+`poly!(B; [plain|fused] form(args))` expands the polynomial into calls of the
+binding module `B`, which has `splat`, `add`, `sub`, `mul`, `load`, `store`
+and, where the hardware really has one, `fma`. Forms:
+
+| Form | Value |
+|---|---|
+| `horner(x; c0, .., cn)` | `c0 + c1 x + .. + cn x^n`, Horner |
+| `estrin(x; c0, .., cn)` | same value, Estrin's scheme (pairs, then `x^2`, `x^4`, ..) |
+| `even(x; c..)` / `odd(x; c..)` | in `z = x^2`; `odd` is `x + x^3 p(z)` |
+| `split(z; [c..] + (s) * [c..] + ..)` | a sum of Horner parts, each optionally scaled: fdlibm's `__kernel_sin`/`__kernel_cos` shapes |
+| `horner_dyn(x; c)` / `horner_dyn_d(x; c)` | run-time coefficients `&[T]`; `_d` also returns `p'(x)` |
+
+```rust,ignore
+// fdlibm sin's r = S2 + z(S3 + z S4) + z w (S5 + z S6):
+let r = poly!(b; split(z; [S2, S3, S4] + (b::mul(z, w)) * [S5, S6]));
+// exp's polynomial, one FMA per step on AVX-512:
+let p = poly!(crate::x86::poly::avx512_f32; fused horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
+```
+
+`plain` (the default) never fuses, so a form gives the same bits on every
+binding of the same type. `fused` turns each `add(mul(a, x), c)` into
+`fma(a, x, c)` and does not compile for a binding without `fma`: an FMA is
+never imitated by `mul` + `add`. The scalar `f32s_fma` / `f64s_fma` bindings
+use a correctly rounded software `fma` (integer arithmetic, `no_std`), so a
+fused form also gives the same bits everywhere, just slowly without an FMA
+unit.
+
+Bindings, one file per architecture:
+
+| File | Bindings (`fused` where marked) | Tested |
+|---|---|---|
+| `src/poly.rs` | `f32s`, `f64s`, `f32s_fma`*, `f64s_fma`* (software) | run |
+| `x86/poly.rs` | `sse2_*`, `avx_*`, `avx_fma_*`*, `avx512_*`* (`f32`, `f64`) | run |
+| `aarch64/poly.rs` | `neon_f32`*, `neon_f64`* | type-checked (`-Zbuild-std`) |
+| `aarch32/poly.rs` | `neon_f32`, `neon_vfp4_f32`* (`nightly-arm-neon`) | type-checked |
+| `wasm/poly.rs` | `simd128_f32`, `simd128_f64` (no fused: relaxed madd may not fuse) | type-checked |
+| `powerpc/poly.rs` | `altivec_f32`* (`nightly-altivec`); `f64` scalar | type-checked |
+| `riscv/poly.rs`, `loongarch/poly.rs` | scalar only (RVV needs `asm!`; LSX/LASX intrinsics are unstable) | run (scalar) |
+
+Each binding has a test that checks the plain forms against the scalar
+binding bit for bit and the fused forms against `f64::mul_add` (bit for bit)
+and an error bound.

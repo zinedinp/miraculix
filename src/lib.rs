@@ -142,6 +142,21 @@
 #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
 mod level_cache;
 
+/// Polynomial evaluation shared by the scalar path and every SIMD binding
+/// (`<arch>::poly`). Crate-internal: see `poly.rs` for why it is not public.
+mod poly;
+
+/// Slice <-> lane helpers for the SIMD slice kernels.
+mod lanes;
+
+/// Circle functions: angle units and π constants, sin / cos / wrap on slices
+/// (portable; the SIMD versions are in `x86::reduce` and `aarch64::reduce`).
+pub mod circle;
+
+/// Calculus kernels on slices: polynomial values and derivatives, coefficient
+/// differentiation / integration, trapezoid and Simpson integrals.
+pub mod calculus;
+
 #[cfg(any(
     target_arch = "x86",
     target_arch = "x86_64",

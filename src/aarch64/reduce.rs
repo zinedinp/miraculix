@@ -4,6 +4,10 @@
 //! by max/min/argmax/top-k/compress (the `FMAXNM`/`FMINNM` family), ties pick
 //! the lowest index, `reduce_sum_f32` propagates NaN and adds in a
 //! vector-lane order (so its last bits differ from a sequential sum).
+//! [`sin_f64`], [`cos_f64`], [`sin_cos_f64`], their `f32` and `_fma` forms
+//! and [`wrap_f64`] / [`wrap_f32`] take an angle unit
+//! ([`crate::circle::Angle`]) and are bit-identical to the portable path
+//! (`crate::circle`) and to `x86::reduce`, family by family.
 //!
 //! Neon has no compress instruction, so [`compress_gt_f32`] compares 16
 //! elements at a time and only visits the lanes of blocks that have a hit;
@@ -20,6 +24,7 @@
 use core::arch::aarch64::*;
 
 use super::ops::neon::neon::Neon;
+use crate::poly::poly;
 use crate::reduce_common::{EXP_HI, EXP_LO, LN2_HI, LN2_LO, LOG2E, P};
 
 #[inline]
@@ -268,10 +273,7 @@ unsafe fn exp_neon(a: &[f32], out: &mut [f32]) -> usize {
             let fx = vrndnq_f32(vmulq_f32(xc, vdupq_n_f32(LOG2E)));
             let mut r = vfmsq_f32(xc, fx, vdupq_n_f32(LN2_HI));
             r = vfmsq_f32(r, fx, vdupq_n_f32(LN2_LO));
-            let mut y = vdupq_n_f32(P[0]);
-            for &c in &P[1..] {
-                y = vfmaq_f32(vdupq_n_f32(c), y, r);
-            }
+            let y = poly!(crate::aarch64::poly::neon_f32; fused horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
             let z = vfmaq_f32(vaddq_f32(r, vdupq_n_f32(1.0)), y, vmulq_f32(r, r));
             let n = vcvtnq_s32_f32(fx);
             let n1 = vshrq_n_s32::<1>(n);
@@ -293,6 +295,34 @@ unsafe fn exp_neon(a: &[f32], out: &mut [f32]) -> usize {
         i
     }
 }
+
+// ------------------------------------------------------------------ sin / cos
+
+// `sin_f64`, `sin_f64_with`, ..., `wrap_f32_with`: written by `circle_api!`
+// from the kernels in `aarch64/circle.rs`. Pass `Neon::detect()` (or `None`
+// for the portable path) to the `_with` forms.
+use super::circle::{trig_with, wrap_with};
+crate::circle::slices::circle_api!(
+    tier = Option<Neon>,
+    best = hw(),
+    trig = trig_with,
+    wrap = wrap_with,
+    fused_tiers = "Neon `fmla`"
+);
+
+// ---------------------------------------------------------------- calculus
+
+// `poly_eval_f64`, ..., `simpson_f32_with`: written by `calculus_api!` from
+// the kernels in `aarch64/calculus.rs`.
+use super::calculus::{poly_with_f32, poly_with_f64, sums_with};
+crate::calculus::slices::calculus_api!(
+    tier = Option<Neon>,
+    best = hw(),
+    poly64 = poly_with_f64,
+    poly32 = poly_with_f32,
+    sums = sums_with,
+    fused_tiers = "Neon `fmla`"
+);
 
 // ------------------------------------------------- affine u16, dot, logsumexp
 

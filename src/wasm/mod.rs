@@ -186,6 +186,12 @@ pub mod tiers;
     any(feature = "wasm-simd", target_feature = "simd128")
 ))]
 pub mod ops;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-simd", target_feature = "simd128")
+))]
+pub(crate) mod poly;
 
 /// Elementwise slice work without picking a token by hand (see [`auto_up`]).
 #[cfg(all(

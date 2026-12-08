@@ -11,6 +11,9 @@ pub mod features;
 /// nightly toolchain (`core::arch::arm` DSP/SIMD32 and Neon are unstable).
 #[cfg(feature = "nightly-arm-neon")]
 pub mod ops;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+#[cfg(all(feature = "nightly-arm-neon", any(target_feature = "v7", doc)))]
+pub(crate) mod poly;
 pub mod shortpath;
 pub mod tiers;
 

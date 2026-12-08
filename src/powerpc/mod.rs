@@ -17,6 +17,9 @@ pub mod auto;
 pub mod class;
 pub mod features;
 pub mod ops;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+#[cfg(all(feature = "nightly-altivec", target_arch = "powerpc64"))]
+pub(crate) mod poly;
 // The register-level bare-metal probe is only reached with `target_os = "none"`.
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod pvr;

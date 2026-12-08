@@ -1,9 +1,9 @@
 [package]
 name = "miraculix"
-version = "0.7.2"
+version = "0.8.0"
 authors = ["Zinedin Polic"]
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 description = "Safe wrapper for CPU SIMD implementation"
 readme = "README.md"
 repository = "https://github.com/zinedinp/miraculix"

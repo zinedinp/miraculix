@@ -414,3 +414,11 @@ fn sliding_dot_propagates_nan() {
 fn sliding_dot_wants_every_window() {
     sliding_dot_f32(&[0.0; 10], &[0.0; 4], &mut [0.0; 8]);
 }
+
+// ------------------------------------------------------------------ sin / cos
+
+crate::circle::test_arch::circle_arch_tests!(tiers());
+
+// ---------------------------------------------------------------- calculus
+
+crate::calculus::test_arch::calculus_arch_tests!(tiers());

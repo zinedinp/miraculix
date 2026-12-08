@@ -19,6 +19,13 @@ where the same name means different things on different architectures.
 - **Reductions** (`reduce_*`, `argmax`, `topk`, `compress_gt`) ignore NaN.
   `reduce_sum_f32` propagates it. Ties pick the lowest index. Sums use
   several vector accumulators, so the last bits can differ between CPUs.
+- **sin / cos / wrap** (`reduce::sin_f64`, ..., `wrap_f32`) return the same
+  bits on every tier, on x86 and on AArch64, and as `circle::*`: the unfused
+  family uses no FMA, the `_fma` family always fuses (software `fma` where
+  the CPU has none). The two families differ from each other now and then.
+- **Calculus** polynomial kernels follow the same two-family rule; the
+  `trapezoid_*` / `simpson_*` sums add in a fixed 16-lane order, so unlike
+  `reduce_sum_f32` they are bit-identical on every tier.
 
 ## Same name, different meaning
 

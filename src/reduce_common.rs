@@ -91,10 +91,8 @@ pub(crate) fn exp_scalar(x: f32) -> f32 {
     }
     let fx = round_ties_even(x * LOG2E);
     let r = (x - fx * LN2_HI) - fx * LN2_LO;
-    let mut y = P[0];
-    for &c in &P[1..] {
-        y = y * r + c;
-    }
+    // P[0] is the highest power: c0 + r (c1 + ..) with c0 = P[5].
+    let y = crate::poly::poly!(crate::poly::f32s; horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
     let z = y * (r * r) + r + 1.0;
     // Scale in two halves: 2^128 alone is not representable, but z * 2^128 can be.
     let n = fx as i32;

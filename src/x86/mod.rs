@@ -78,6 +78,14 @@ pub mod features;
 pub mod fn_macros;
 /// Token-gated ops (SSE, AVX, AVX-512, ...), fixed-width and slice methods.
 pub mod ops;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+pub(crate) mod poly;
+
+/// Circle-function kernels (sin, cos, wrap) behind `reduce::sin_f64` & co.
+mod circle;
+
+/// Calculus kernels (polynomials, integration sums) behind `reduce::poly_eval_f64` & co.
+mod calculus;
 pub mod reduce;
 /// Compile-time shortpath and optional startup verify.
 pub mod shortpath;

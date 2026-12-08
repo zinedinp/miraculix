@@ -90,7 +90,14 @@ let d = reduce::dot_f32_with(tier, &[1.0, 2.0], &[3.0, 4.0]); // ...reuse in a h
 
 `reduce_sum/max/min_f32`, `argmax_f32`, `topk_f32`, `compress_gt_f32`,
 `exp_f32`, `logsumexp_f32`, `log_softmax_f32`, `dot_f32`, `sliding_dot_f32`,
-`affine_u16_f32`, `lerp_u8`, `bf16_to_f32`, `gemm_f32_kernel`.
+`affine_u16_f32`, `lerp_u8`, `bf16_to_f32`, `gemm_f32_kernel`; and in `f64`,
+`sin_*`, `cos_*`, `sin_cos_*`, `wrap_*` in `f32` and `f64` with an angle
+unit (radians, degrees, turns, half turns, gon; error < 1 ulp, exact at
+quarter turns, bit-identical on every tier and on both architectures, plus a
+fused `_fma` family), and calculus kernels (`poly_eval_*`, `trapezoid_*`,
+`simpson_*`). Portable versions, the π constants and unit conversions are in
+`miraculix::circle` and `miraculix::calculus` (see
+[modules](doc/modules.md#circle)).
 
 ### 3) Tokens
 

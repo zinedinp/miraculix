@@ -32,6 +32,12 @@
 //!   accumulators), so its last bits differ between CPUs. The relative
 //!   error is far below that of one sequential `f32` accumulator.
 //! - [`exp_f32`] is an approximation, bound documented there.
+//! - [`sin_f64`], [`cos_f64`], [`sin_cos_f64`] and their `f32` forms take an
+//!   angle unit ([`crate::circle::Angle`]) and give bit-identical results on
+//!   every tier (error < 1 ulp). The `_fma` forms (fused polynomials) are
+//!   bit-identical across tiers too, but differ from the unfused ones in the
+//!   last bit now and then. [`wrap_f64`] / [`wrap_f32`] map angles into
+//!   `[-T/2, T/2)`, exactly for every unit but radians.
 
 use super::{Feature, FeatureSet, detect_features};
 
@@ -63,11 +69,11 @@ use super::{Feature, FeatureSet, detect_features};
 /// # compile_error!("x86 only");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tier(TierKind);
+pub struct Tier(pub(super) TierKind);
 
 /// The rung behind a [`Tier`]. Private, so a `Tier` cannot be forged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TierKind {
+pub(super) enum TierKind {
     Scalar,
     /// Every x86_64: 128-bit, no FMA.
     Sse2,
@@ -518,6 +524,7 @@ pub fn exp_f32(a: &[f32], out: &mut [f32]) {
     exp_f32_with(best_tier(), a, out)
 }
 
+use crate::poly::poly;
 use crate::reduce_common::{EXP_HI, EXP_LO, LN2_HI, LN2_LO, LOG2E, P};
 
 /// [`exp_f32`] with a [`Tier`] resolved once (see [`best_tier`]).
@@ -548,10 +555,7 @@ unsafe fn exp_avx512(a: &[f32], out: &mut [f32]) -> usize {
             );
             let mut r = _mm512_fnmadd_ps(fx, _mm512_set1_ps(LN2_HI), xc);
             r = _mm512_fnmadd_ps(fx, _mm512_set1_ps(LN2_LO), r);
-            let mut y = _mm512_set1_ps(P[0]);
-            for &c in &P[1..] {
-                y = _mm512_fmadd_ps(y, r, _mm512_set1_ps(c));
-            }
+            let y = poly!(crate::x86::poly::avx512_f32; fused horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
             let z = _mm512_fmadd_ps(
                 y,
                 _mm512_mul_ps(r, r),
@@ -599,10 +603,7 @@ unsafe fn exp_avx2_fma(a: &[f32], out: &mut [f32]) -> usize {
             );
             let mut r = _mm256_fnmadd_ps(fx, _mm256_set1_ps(LN2_HI), xc);
             r = _mm256_fnmadd_ps(fx, _mm256_set1_ps(LN2_LO), r);
-            let mut y = _mm256_set1_ps(P[0]);
-            for &c in &P[1..] {
-                y = _mm256_fmadd_ps(y, r, _mm256_set1_ps(c));
-            }
+            let y = poly!(crate::x86::poly::avx_fma_f32; fused horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
             let z = _mm256_fmadd_ps(
                 y,
                 _mm256_mul_ps(r, r),
@@ -643,10 +644,8 @@ unsafe fn exp_sse2(a: &[f32], out: &mut [f32]) -> usize {
             let fx = _mm_cvtepi32_ps(n);
             let mut r = _mm_sub_ps(xc, _mm_mul_ps(fx, _mm_set1_ps(LN2_HI)));
             r = _mm_sub_ps(r, _mm_mul_ps(fx, _mm_set1_ps(LN2_LO)));
-            let mut y = _mm_set1_ps(P[0]);
-            for &c in &P[1..] {
-                y = _mm_add_ps(_mm_mul_ps(y, r), _mm_set1_ps(c));
-            }
+            let y =
+                poly!(crate::x86::poly::sse2_f32; horner(r; P[5], P[4], P[3], P[2], P[1], P[0]));
             let z = _mm_add_ps(
                 _mm_mul_ps(y, _mm_mul_ps(r, r)),
                 _mm_add_ps(r, _mm_set1_ps(1.0)),
@@ -669,6 +668,33 @@ unsafe fn exp_sse2(a: &[f32], out: &mut [f32]) -> usize {
         i
     }
 }
+
+// ------------------------------------------------------------------ sin / cos
+
+// `sin_f64`, `sin_f64_with`, ..., `sin_cos_f32_fma_with`, `wrap_f64`, ...:
+// written by `circle_api!` from the kernels in `x86/circle.rs`.
+use super::circle::{trig_with, wrap_with};
+crate::circle::slices::circle_api!(
+    tier = Tier,
+    best = best_tier(),
+    trig = trig_with,
+    wrap = wrap_with,
+    fused_tiers = "AVX-512F, or AVX2 + FMA"
+);
+
+// ---------------------------------------------------------------- calculus
+
+// `poly_eval_f64`, ..., `simpson_f32_with`: written by `calculus_api!` from
+// the kernels in `x86/calculus.rs`.
+use super::calculus::{poly_with_f32, poly_with_f64, sums_with};
+crate::calculus::slices::calculus_api!(
+    tier = Tier,
+    best = best_tier(),
+    poly64 = poly_with_f64,
+    poly32 = poly_with_f32,
+    sums = sums_with,
+    fused_tiers = "AVX-512F, or AVX2 + FMA"
+);
 
 // affine u16, dot, logsumexp
 

@@ -9,10 +9,10 @@ example. These pages go deeper on one topic each.
 |---|---|
 | [Feature detection and caching](detection-and-caching.md) | you want to know what a check costs and how to detect once at startup |
 | [Safety model](safety-model.md) | you want to know why the safe API cannot crash on old CPUs, and where `unsafe` is still yours |
-| [Kernel macros](kernel-macros.md) | you write multi-op SIMD kernels with `avx2_fn!` and friends |
+| [Kernel macros](kernel-macros.md) | you write multi-op SIMD kernels with `avx2_fn!` and friends (and, for contributors, the internal `poly!`) |
 | [Slice-op rules and cross-arch differences](cross-arch-semantics.md) | you share code between x86 and Arm, or care about NaN / overflow |
 | [Op finder](op-finder.md) | you know the Intel / Arm intrinsic and need the miraculix name |
-| [Architecture-independent modules](modules.md) | you need cache sizes (`cache`), `prefetch`, number `formats`, or `mmio` copies |
+| [Architecture-independent modules](modules.md) | you need cache sizes (`cache`), `prefetch`, number `formats`, `mmio` copies, `circle` (angle units, π constants, sin/cos/wrap) or `calculus` (polynomials, trapezoid/Simpson) |
 | [Testing](testing.md) | you want to run the tests under emulators or oracles |
 
 ## Platforms

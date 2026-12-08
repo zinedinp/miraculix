@@ -5,6 +5,8 @@
 use crate::level_cache::CachedU8;
 
 pub mod features;
+/// Bindings of the crate-internal polynomial macro (`crate::poly`).
+pub(crate) mod poly;
 pub mod shortpath;
 pub mod tiers;
 
