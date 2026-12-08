@@ -374,9 +374,21 @@ fn arm_fp8_hardware_matches_scalar() {
 
 #[test]
 fn fp8_u8_slices_match_scalar_codec() {
-    let vals: Vec<f32> = (0..777)
+    let mut vals: Vec<f32> = (0..777)
         .map(|i| ((i as f32 - 400.0) * 0.41).powi(3) * 1e-2)
         .collect();
+    // NaNs of both signs, quiet and signalling, also in a vector's middle
+    // lane: `fcvtn` (Arm FP8) drops the sign, the codec must not.
+    for bits in [
+        0xFFC0_0000u32,
+        0x7FC0_0000,
+        0xFF80_0001,
+        0x7FBF_FFFF,
+        0xFFFF_FFFF,
+    ] {
+        vals.insert(vals.len() / 2, f32::from_bits(bits));
+        vals.push(f32::from_bits(bits));
+    }
     for f in [
         MiniFloat::E4M3Fn,
         MiniFloat::E5M2,

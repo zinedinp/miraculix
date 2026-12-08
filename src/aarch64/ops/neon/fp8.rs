@@ -82,7 +82,10 @@ impl Fp8 {
 
     /// 8 `f32` to FP8 (`fcvtn`), round to nearest even. With `saturate`,
     /// out-of-range values clamp to the largest finite value; otherwise
-    /// they become infinity (E5M2) or NaN (E4M3).
+    /// they become infinity (E5M2) or NaN (E4M3). A NaN becomes the FP8
+    /// default NaN with sign 0, whatever its own sign
+    /// ([`MiniFloat::encode_u8_slice`](crate::formats::MiniFloat::encode_u8_slice)
+    /// puts the sign back).
     #[inline]
     pub fn f32x8_to_fp8(self, fmt: Fp8Format, saturate: bool, a: [f32; 8]) -> [u8; 8] {
         let mut out = [0u8; 8];

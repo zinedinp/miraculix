@@ -315,6 +315,11 @@ impl MiniFloat {
         #[cfg(target_arch = "aarch64")]
         if let Some((t, hw)) = self.arm_fp8() {
             t.f32_to_fp8_slice(hw, overflow == Overflow::Saturate, src, dst);
+            // `fcvtn` turns every NaN into the FP8 default NaN, sign 0; the
+            // scalar codec keeps the sign (-NaN is 0xFF / 0xFE).
+            for (d, &s) in dst.iter_mut().zip(src) {
+                *d |= u8::from(s.is_nan()) << 7 & (s.to_bits() >> 24) as u8;
+            }
             return;
         }
         dst.iter_mut()
