@@ -12,6 +12,7 @@
 //! | `srav_i64` | `vpsravq` | scalar (AVX2 has no 64-bit arithmetic shift) |
 //! | `cmp{gt,lt,le,ge}_u64`, `cmp{le,ge}_i64` | `vpcmpuq` / `vpcmpq` into `k`, then a zero-masked all-ones | sign flips, compare, `not` |
 //! | `popcnt` `u32`/`u64` (VPOPCNTDQ), `u8`/`u16` (BITALG) | `vpopcnt{d,q,b,w}` | scalar `popcnt` per element |
+//! | `clamp` `i64`/`u64` | `vpmax*q` + `vpmin*q` | two compares, two blends (+ sign flips for `u64`) |
 //!
 //! Each loop runs whole vectors, then the tail through a masked load and
 //! store (no scalar remainder), so nothing here gives LLVM a scalar loop to
@@ -215,6 +216,44 @@ unop!(
     _mm256_mask_storeu_epi8,
     |x| _mm256_popcnt_epi8(x)
 );
+
+/// `out[i] = min(max(a[i], lo[i]), hi[i])` on 64-bit lanes: `vpmax*q` then
+/// `vpmin*q` in one pass (AVX2 needs two compares and two blends, plus
+/// sign flips for `u64`).
+macro_rules! clamp64 {
+    ($name:ident, $T:ty, $max:ident, $min:ident) => {
+        pub(super) fn $name(_: Avx512FVl, a: &[$T], lo: &[$T], hi: &[$T], out: &mut [$T]) {
+            #[target_feature(enable = "avx2,avx512f,avx512vl")]
+            fn k(a: &[$T], lo: &[$T], hi: &[$T], out: &mut [$T]) {
+                let n = a.len();
+                assert!(lo.len() == n && hi.len() == n && out.len() == n);
+                let (pa, pl, ph, po) = (a.as_ptr(), lo.as_ptr(), hi.as_ptr(), out.as_mut_ptr());
+                let mut i = 0;
+                // SAFETY: as in `binop64!`.
+                unsafe {
+                    while i + 4 <= n {
+                        let x = _mm256_loadu_si256(pa.add(i).cast());
+                        let l = _mm256_loadu_si256(pl.add(i).cast());
+                        let h = _mm256_loadu_si256(ph.add(i).cast());
+                        _mm256_storeu_si256(po.add(i).cast(), $min($max(x, l), h));
+                        i += 4;
+                    }
+                    if i < n {
+                        let m = ((1u32 << (n - i)) - 1) as __mmask8;
+                        let x = _mm256_maskz_loadu_epi64(m, pa.add(i).cast());
+                        let l = _mm256_maskz_loadu_epi64(m, pl.add(i).cast());
+                        let h = _mm256_maskz_loadu_epi64(m, ph.add(i).cast());
+                        _mm256_mask_storeu_epi64(po.add(i).cast(), m, $min($max(x, l), h));
+                    }
+                }
+            }
+            // SAFETY: the token proves the features of `k`.
+            unsafe { k(a, lo, hi, out) }
+        }
+    };
+}
+clamp64!(clamp_i64, i64, _mm256_max_epi64, _mm256_min_epi64);
+clamp64!(clamp_u64, u64, _mm256_max_epu64, _mm256_min_epu64);
 
 #[cfg(test)]
 #[path = "test/auto_ymm.rs"]

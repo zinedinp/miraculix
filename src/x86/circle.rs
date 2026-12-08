@@ -18,9 +18,10 @@
 //!
 //! Turns and half turns (and `wrap` in turns) take their exact remainder
 //! from `vreducepd` where there is AVX-512DQ (`rem_pow2`, see `unit_rem!`):
-//! the same values as the round-and-subtract of the other tiers. Both
-//! AVX-512 bindings load and store the tail with a mask (`load_part`,
-//! `store_part`) instead of a padded copy. The `Avx512Ymm` kernels never
+//! the same values as the round-and-subtract of the other tiers. The
+//! AVX-512 bindings (`k` masks) and the AVX2 ones (`vmaskmovpd` /
+//! `vmaskmovps`) load and store the tail with a mask (`load_part`,
+//! `store_part`) instead of a padded copy; SSE2 pads. The `Avx512Ymm` kernels never
 //! touch a `zmm` register (checked in the disassembly; see
 //! `doc/platforms/avx512.md`).
 //!
@@ -145,6 +146,11 @@ mod lanes {
     lanes_sse2!(sse2, sse2_f64);
     lanes_sse2!(sse2_soft, sse2_f64_soft);
 
+    /// `-1` then `0`: the 4-lane window at `4 - n` sets lanes `..n` (the
+    /// `vmaskmov` masks of the AVX2 tail, read by their sign bits).
+    static TAIL_MASK_64: [i64; 8] = [-1, -1, -1, -1, 0, 0, 0, 0];
+    static TAIL_MASK_32: [i32; 8] = [-1, -1, -1, -1, 0, 0, 0, 0];
+
     /// 256-bit: masks are read by their sign bit only (`blendv`, `movemask`).
     macro_rules! lanes_avx2 {
         ($name:ident, $base:ident, $feat:literal) => {
@@ -154,7 +160,50 @@ mod lanes {
                 #[allow(unused_imports, reason = "the full op set")]
                 pub(crate) use crate::x86::poly::$base::*;
                 pub(crate) type M = __m256d;
-                crate::lanes::part_io!($feat);
+                /// The tail by masked loads and stores (`vmaskmovpd` /
+                /// `vmaskmovps`, AVX) instead of a padded copy: no round
+                /// trip through the stack, whose masked store LLVM made and
+                /// whose reload could not be forwarded.
+                #[inline]
+                #[target_feature(enable = $feat)]
+                pub(crate) fn load_part<E: Elem>(a: &[E], i: usize, n: usize) -> __m256d {
+                    let a = &a[i..i + n];
+                    if n == LANES {
+                        return load(&a.first_chunk::<4>().unwrap().map(Elem::get));
+                    }
+                    // SAFETY: the windows are in bounds (`n < 4`); lanes
+                    // `n..` are masked off (not accessed, read as zero) and
+                    // `vmaskmov` takes any alignment; `E` is `f32` exactly
+                    // when `NARROW` (`narrow_is_f32`).
+                    unsafe {
+                        if narrow_is_f32::<E>() {
+                            let m = _mm_loadu_si128(TAIL_MASK_32[4 - n..][..4].as_ptr().cast());
+                            _mm256_cvtps_pd(_mm_maskload_ps(a.as_ptr().cast(), m))
+                        } else {
+                            let m = _mm256_loadu_si256(TAIL_MASK_64[4 - n..][..4].as_ptr().cast());
+                            _mm256_maskload_pd(a.as_ptr().cast(), m)
+                        }
+                    }
+                }
+                #[inline]
+                #[target_feature(enable = $feat)]
+                pub(crate) fn store_part<E: Elem>(out: &mut [E], i: usize, n: usize, v: __m256d) {
+                    let out = &mut out[i..i + n];
+                    if n == LANES {
+                        *out.first_chunk_mut::<4>().unwrap() = store(v).map(E::put);
+                        return;
+                    }
+                    // SAFETY: as in `load_part`.
+                    unsafe {
+                        if narrow_is_f32::<E>() {
+                            let m = _mm_loadu_si128(TAIL_MASK_32[4 - n..][..4].as_ptr().cast());
+                            _mm_maskstore_ps(out.as_mut_ptr().cast(), m, _mm256_cvtpd_ps(v));
+                        } else {
+                            let m = _mm256_loadu_si256(TAIL_MASK_64[4 - n..][..4].as_ptr().cast());
+                            _mm256_maskstore_pd(out.as_mut_ptr().cast(), m, v);
+                        }
+                    }
+                }
                 #[inline]
                 #[target_feature(enable = $feat)]
                 pub(crate) fn abs(v: __m256d) -> __m256d {

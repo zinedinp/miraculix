@@ -745,19 +745,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u64; 4] = *ac;
-            let bv: [u64; 4] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpgt_u64(a, b, out) }
     }
 
     /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i64x4`](Self::cmpgt_i64x4).
@@ -786,10 +775,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmple_i64_slice(self, a: &[i64], b: &[i64], out: &mut [i64]) {
-        self.cmpgt_i64_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_i64(a, b, out) }
     }
 
     /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i64x4`](Self::cmplt_i64x4).
@@ -804,10 +791,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpge_i64_slice(self, a: &[i64], b: &[i64], out: &mut [i64]) {
-        self.cmplt_i64_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_i64(a, b, out) }
     }
 
     /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u64x4`](Self::cmpgt_u64x4).
@@ -836,10 +821,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmple_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        self.cmpgt_u64_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_u64(a, b, out) }
     }
 
     /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u64x4`](Self::cmplt_u64x4).
@@ -854,10 +837,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpge_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        self.cmplt_u64_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_u64(a, b, out) }
     }
 
     /// Per-lane signed min (`vpcmpgtq` + `vpblendvb`, 256-bit; no native `vpminsq` below AVX-512F).
@@ -871,19 +852,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn min_i64_slice(self, a: &[i64], b: &[i64], out: &mut [i64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i64; 4] = *ac;
-            let bv: [i64; 4] = *bc;
-            oc.copy_from_slice(&self.min_i64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.min(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::min_i64(a, b, out) }
     }
 
     /// Per-lane signed max (`vpcmpgtq` + `vpblendvb`, 256-bit; no native `vpmaxsq` below AVX-512F).
@@ -897,19 +867,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn max_i64_slice(self, a: &[i64], b: &[i64], out: &mut [i64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i64; 4] = *ac;
-            let bv: [i64; 4] = *bc;
-            oc.copy_from_slice(&self.max_i64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.max(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::max_i64(a, b, out) }
     }
 
     /// Per-lane unsigned min: sign-bit-flip compare + blend on the original unflipped values.
@@ -923,19 +882,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn min_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u64; 4] = *ac;
-            let bv: [u64; 4] = *bc;
-            oc.copy_from_slice(&self.min_u64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.min(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::min_u64(a, b, out) }
     }
 
     /// Per-lane unsigned max: sign-bit-flip compare + blend on the original unflipped values.
@@ -949,19 +897,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn max_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u64; 4] = *ac;
-            let bv: [u64; 4] = *bc;
-            oc.copy_from_slice(&self.max_u64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.max(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::max_u64(a, b, out) }
     }
 }
 
@@ -1053,19 +990,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn mullo_u64_slice(self, a: &[u64], b: &[u64], out: &mut [u64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u64; 4] = *ac;
-            let bv: [u64; 4] = *bc;
-            oc.copy_from_slice(&self.mullo_u64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.wrapping_mul(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::mullo_u64(a, b, out) }
     }
 
     /// Signed view of [`mullo_u64x4`](Self::mullo_u64x4): wrapping low-64 multiply is
@@ -1083,19 +1009,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn mullo_i64_slice(self, a: &[i64], b: &[i64], out: &mut [i64]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (b_chunks, b_rem) = b.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i64; 4] = *ac;
-            let bv: [i64; 4] = *bc;
-            oc.copy_from_slice(&self.mullo_i64x4(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = x.wrapping_mul(y);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::mullo_i64(a, b, out) }
     }
 
     /// Per-lane absolute value, wrapping (`i64::MIN` stays `i64::MIN`): branchless
@@ -1111,16 +1026,8 @@ impl Avx2 {
     /// # Panics
     /// `out.len() != a.len()`.
     pub(crate) fn abs_i64_slice(self, a: &[i64], out: &mut [i64]) {
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<4>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [i64; 4] = *ac;
-            oc.copy_from_slice(&self.abs_i64x4(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = x.wrapping_abs();
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::abs_i64(a, out) }
     }
 }
 
@@ -1267,19 +1174,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u32_slice(self, a: &[u32], b: &[u32], out: &mut [u32]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<8>();
-        let (b_chunks, b_rem) = b.as_chunks::<8>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<8>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u32; 8] = *ac;
-            let bv: [u32; 8] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u32x8(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpgt_u32(a, b, out) }
     }
 
     /// Lane less-than mask (all-1s if `a<b`): operand-swapped [`cmpgt_i32x8`](Self::cmpgt_i32x8).
@@ -1308,10 +1204,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmple_i32_slice(self, a: &[i32], b: &[i32], out: &mut [i32]) {
-        self.cmpgt_i32_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_i32(a, b, out) }
     }
 
     /// Lane greater-equal mask (all-1s if `a>=b`): bitwise NOT of [`cmplt_i32x8`](Self::cmplt_i32x8).
@@ -1326,10 +1220,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpge_i32_slice(self, a: &[i32], b: &[i32], out: &mut [i32]) {
-        self.cmplt_i32_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_i32(a, b, out) }
     }
 
     /// Lane less-than mask, unsigned: operand-swapped [`cmpgt_u32x8`](Self::cmpgt_u32x8).
@@ -1358,10 +1250,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmple_u32_slice(self, a: &[u32], b: &[u32], out: &mut [u32]) {
-        self.cmpgt_u32_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_u32(a, b, out) }
     }
 
     /// Lane greater-equal mask, unsigned: bitwise NOT of [`cmplt_u32x8`](Self::cmplt_u32x8).
@@ -1376,10 +1266,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpge_u32_slice(self, a: &[u32], b: &[u32], out: &mut [u32]) {
-        self.cmplt_u32_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_u32(a, b, out) }
     }
 }
 
@@ -1876,16 +1764,8 @@ impl Avx2 {
     /// # Panics
     /// `out.len() != a.len()`.
     pub fn shl_u8_slice<const IMM: u32>(self, a: &[u8], out: &mut [u8]) {
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [u8; 32] = *ac;
-            oc.copy_from_slice(&self.shl_u8x32::<IMM>(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = x.wrapping_shl(IMM);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHL }>(a, out) }
     }
 
     #[inline]
@@ -1899,14 +1779,11 @@ impl Avx2 {
     /// `out.len() != a.len()`.
     pub fn shl_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
         assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [i8; 32] = *ac;
-            oc.copy_from_slice(&self.shl_i8x32::<IMM>(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = x.wrapping_shl(IMM);
+        // SAFETY: `i8` and `u8` have the same layout; the token proves AVX2.
+        unsafe {
+            let a = core::slice::from_raw_parts(a.as_ptr().cast::<u8>(), a.len());
+            let out = core::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), out.len());
+            kernels::byte_shift::<IMM, { kernels::SHL }>(a, out)
         }
     }
 
@@ -1922,16 +1799,8 @@ impl Avx2 {
     /// # Panics
     /// `out.len() != a.len()`.
     pub fn shr_u8_slice<const IMM: u32>(self, a: &[u8], out: &mut [u8]) {
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [u8; 32] = *ac;
-            oc.copy_from_slice(&self.shr_u8x32::<IMM>(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = x.wrapping_shr(IMM);
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHR }>(a, out) }
     }
 
     /// Logical (unsigned) view of [`shr_u8x32`](Self::shr_u8x32): matches
@@ -1947,14 +1816,11 @@ impl Avx2 {
     /// `out.len() != a.len()`.
     pub fn shr_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
         assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [i8; 32] = *ac;
-            oc.copy_from_slice(&self.shr_i8x32::<IMM>(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = ((x as u8).wrapping_shr(IMM)) as i8;
+        // SAFETY: `i8` and `u8` have the same layout; the token proves AVX2.
+        unsafe {
+            let a = core::slice::from_raw_parts(a.as_ptr().cast::<u8>(), a.len());
+            let out = core::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), out.len());
+            kernels::byte_shift::<IMM, { kernels::SHR }>(a, out)
         }
     }
 
@@ -1969,14 +1835,11 @@ impl Avx2 {
     /// `out.len() != a.len()`.
     pub fn sra_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
         assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (ac, oc) in a_chunks.iter().zip(out_chunks.iter_mut()) {
-            let av: [i8; 32] = *ac;
-            oc.copy_from_slice(&self.sra_i8x32::<IMM>(av));
-        }
-        for (&x, o) in a_rem.iter().zip(out_rem) {
-            *o = x.wrapping_shr(IMM);
+        // SAFETY: `i8` and `u8` have the same layout; the token proves AVX2.
+        unsafe {
+            let a = core::slice::from_raw_parts(a.as_ptr().cast::<u8>(), a.len());
+            let out = core::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), out.len());
+            kernels::byte_shift::<IMM, { kernels::SRA }>(a, out)
         }
     }
 }
@@ -2462,19 +2325,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u8; 32] = *ac;
-            let bv: [u8; 32] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u8x32(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpgt_u8(a, b, out) }
     }
 
     /// Unsigned greater-than mask. Sign-bit flip + [`cmpgt_i16x16`](Self::cmpgt_i16x16).
@@ -2491,19 +2343,8 @@ impl Avx2 {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<16>();
-        let (b_chunks, b_rem) = b.as_chunks::<16>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<16>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u16; 16] = *ac;
-            let bv: [u16; 16] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u16x16(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpgt_u16(a, b, out) }
     }
 
     #[inline]
@@ -2518,20 +2359,16 @@ impl Avx2 {
         core::array::from_fn(|i| !self.cmpgt_i8x32(a, b)[i])
     }
     pub(crate) fn cmple_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        self.cmpgt_i8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_i8(a, b, out) }
     }
     #[inline]
     pub fn cmpge_i8x32(self, a: [i8; 32], b: [i8; 32]) -> [i8; 32] {
         core::array::from_fn(|i| !self.cmplt_i8x32(a, b)[i])
     }
     pub(crate) fn cmpge_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        self.cmplt_i8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_i8(a, b, out) }
     }
 
     #[inline]
@@ -2546,20 +2383,16 @@ impl Avx2 {
         core::array::from_fn(|i| !self.cmpgt_u8x32(a, b)[i])
     }
     pub(crate) fn cmple_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        self.cmpgt_u8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_u8(a, b, out) }
     }
     #[inline]
     pub fn cmpge_u8x32(self, a: [u8; 32], b: [u8; 32]) -> [u8; 32] {
         core::array::from_fn(|i| !self.cmplt_u8x32(a, b)[i])
     }
     pub(crate) fn cmpge_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        self.cmplt_u8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_u8(a, b, out) }
     }
 
     #[inline]
@@ -2574,20 +2407,16 @@ impl Avx2 {
         core::array::from_fn(|i| !self.cmpgt_i16x16(a, b)[i])
     }
     pub(crate) fn cmple_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        self.cmpgt_i16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_i16(a, b, out) }
     }
     #[inline]
     pub fn cmpge_i16x16(self, a: [i16; 16], b: [i16; 16]) -> [i16; 16] {
         core::array::from_fn(|i| !self.cmplt_i16x16(a, b)[i])
     }
     pub(crate) fn cmpge_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        self.cmplt_i16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_i16(a, b, out) }
     }
 
     #[inline]
@@ -2602,20 +2431,16 @@ impl Avx2 {
         core::array::from_fn(|i| !self.cmpgt_u16x16(a, b)[i])
     }
     pub(crate) fn cmple_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        self.cmpgt_u16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmple_u16(a, b, out) }
     }
     #[inline]
     pub fn cmpge_u16x16(self, a: [u16; 16], b: [u16; 16]) -> [u16; 16] {
         core::array::from_fn(|i| !self.cmplt_u16x16(a, b)[i])
     }
     pub(crate) fn cmpge_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        self.cmplt_u16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::cmpge_u16(a, b, out) }
     }
 }
 
@@ -2883,6 +2708,361 @@ unsafe fn partial_store_u64x4_intrinsic(ptr: *mut u64, n: u32, v: &[u64; 4]) {
         let mask = partial_mask_i64x4(n);
         let vv = _mm256_loadu_si256(v.as_ptr().cast());
         _mm256_maskstore_epi64(ptr.cast(), mask, vv);
+    }
+}
+
+/// Whole-slice kernels (`slice_kernel!`): `clamp` and the narrow compares
+/// that have no single AVX2 instruction. 32/64-bit lanes end in a
+/// `vpmaskmov` tail, 8/16-bit lanes in one overlapping vector.
+mod kernels {
+    use super::super::super::macros::slice_kernel;
+    use crate::x86::arch::*;
+
+    /// The first `rem` of four 64-bit lanes (`rem < 4`).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn lanes64(rem: usize) -> __m256i {
+        _mm256_cmpgt_epi64(
+            _mm256_set1_epi64x(rem as i64),
+            _mm256_setr_epi64x(0, 1, 2, 3),
+        )
+    }
+
+    /// The first `rem` of eight 32-bit lanes (`rem < 8`).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn lanes32(rem: usize) -> __m256i {
+        _mm256_cmpgt_epi32(
+            _mm256_set1_epi32(rem as i32),
+            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7),
+        )
+    }
+
+    /// `max(x, lo)` then `min(.., hi)` on signed 64-bit lanes (`vpcmpgtq`
+    /// + blend; no `vpmaxsq` below AVX-512).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn clamp_epi64(x: __m256i, lo: __m256i, hi: __m256i) -> __m256i {
+        let m = _mm256_blendv_epi8(lo, x, _mm256_cmpgt_epi64(x, lo));
+        _mm256_blendv_epi8(hi, m, _mm256_cmpgt_epi64(hi, m))
+    }
+
+    /// [`clamp_epi64`] in unsigned order: the sign bit flipped on the way
+    /// in and back on the way out.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn clamp_epu64(x: __m256i, lo: __m256i, hi: __m256i) -> __m256i {
+        let s = _mm256_set1_epi64x(i64::MIN);
+        let f = |v| _mm256_xor_si256(v, s);
+        f(clamp_epi64(f(x), f(lo), f(hi)))
+    }
+
+    slice_kernel! {
+        pub(super) unsafe fn clamp_i64(a => x, lo => l, hi => h; out) [i64; 4],
+        target_feature = "avx2", vec = __m256i,
+        load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+        tail = maskmov(_mm256_maskload_epi64, _mm256_maskstore_epi64, lanes64),
+        body = clamp_epi64(x, l, h),
+    }
+    slice_kernel! {
+        pub(super) unsafe fn clamp_u64(a => x, lo => l, hi => h; out) [u64; 4],
+        target_feature = "avx2", vec = __m256i,
+        load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+        tail = maskmov(_mm256_maskload_epi64, _mm256_maskstore_epi64, lanes64),
+        body = clamp_epu64(x, l, h),
+    }
+    slice_kernel! {
+        pub(super) unsafe fn clamp_i32(a => x, lo => l, hi => h; out) [i32; 8],
+        target_feature = "avx2", vec = __m256i,
+        load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+        tail = maskmov(_mm256_maskload_epi32, _mm256_maskstore_epi32, lanes32),
+        body = _mm256_min_epi32(_mm256_max_epi32(x, l), h),
+    }
+    slice_kernel! {
+        pub(super) unsafe fn clamp_u32(a => x, lo => l, hi => h; out) [u32; 8],
+        target_feature = "avx2", vec = __m256i,
+        load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+        tail = maskmov(_mm256_maskload_epi32, _mm256_maskstore_epi32, lanes32),
+        body = _mm256_min_epu32(_mm256_max_epu32(x, l), h),
+    }
+
+    /// The narrow compares: `$gt`/`$le`/`$ge` kernels for one lane type.
+    /// Unsigned `>` flips the sign bits into a signed compare; `<=` and
+    /// `>=` are `min`/`max` then `==` (two instructions); signed `<=` / `>=`
+    /// invert the signed `>`. `<` is `>` with the operands swapped (the
+    /// callers swap).
+    macro_rules! narrow_cmps {
+        ($T:ty, $L:literal, $gt:ident, $le:ident, $ge:ident,
+         gt = |$a:ident, $b:ident| $gtb:expr, le = $leb:expr, ge = $geb:expr) => {
+            slice_kernel! {
+                pub(super) unsafe fn $gt(a => $a, b => $b; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = overlap(if $a > $b { !0 } else { 0 }),
+                body = $gtb,
+            }
+            slice_kernel! {
+                pub(super) unsafe fn $le(a => $a, b => $b; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = overlap(if $a <= $b { !0 } else { 0 }),
+                body = $leb,
+            }
+            slice_kernel! {
+                pub(super) unsafe fn $ge(a => $a, b => $b; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = overlap(if $a >= $b { !0 } else { 0 }),
+                body = $geb,
+            }
+        };
+    }
+    narrow_cmps!(
+        u8,
+        32,
+        cmpgt_u8,
+        cmple_u8,
+        cmpge_u8,
+        gt = |x, y| {
+            let s = _mm256_set1_epi8(i8::MIN);
+            _mm256_cmpgt_epi8(_mm256_xor_si256(x, s), _mm256_xor_si256(y, s))
+        },
+        le = _mm256_cmpeq_epi8(_mm256_min_epu8(x, y), x),
+        ge = _mm256_cmpeq_epi8(_mm256_max_epu8(x, y), x)
+    );
+    narrow_cmps!(
+        u16,
+        16,
+        cmpgt_u16,
+        cmple_u16,
+        cmpge_u16,
+        gt = |x, y| {
+            let s = _mm256_set1_epi16(i16::MIN);
+            _mm256_cmpgt_epi16(_mm256_xor_si256(x, s), _mm256_xor_si256(y, s))
+        },
+        le = _mm256_cmpeq_epi16(_mm256_min_epu16(x, y), x),
+        ge = _mm256_cmpeq_epi16(_mm256_max_epu16(x, y), x)
+    );
+    /// Signed `<=` / `>=`: the native `>` (swapped for `>=`), inverted.
+    macro_rules! signed_le_ge {
+        ($T:ty, $L:literal, $le:ident, $ge:ident, $gt:ident, $ones:expr) => {
+            slice_kernel! {
+                pub(super) unsafe fn $le(a => x, b => y; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = overlap(if x <= y { -1 } else { 0 }),
+                body = _mm256_xor_si256($gt(x, y), $ones),
+            }
+            slice_kernel! {
+                pub(super) unsafe fn $ge(a => x, b => y; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = overlap(if x >= y { -1 } else { 0 }),
+                body = _mm256_xor_si256($gt(y, x), $ones),
+            }
+        };
+    }
+    signed_le_ge!(
+        i8,
+        32,
+        cmple_i8,
+        cmpge_i8,
+        _mm256_cmpgt_epi8,
+        _mm256_set1_epi8(-1)
+    );
+    signed_le_ge!(
+        i16,
+        16,
+        cmple_i16,
+        cmpge_i16,
+        _mm256_cmpgt_epi16,
+        _mm256_set1_epi16(-1)
+    );
+
+    /// 32/64-bit ops with no single AVX2 instruction (unsigned compares,
+    /// `<=`/`>=`, 64-bit `min`/`max`/`mullo`/`abs`), `vpmaskmov` tail.
+    macro_rules! wide {
+        ($name:ident, $T:ty, $L:literal, $mask:ident, $mload:ident, $mstore:ident,
+         ($($in:ident => $x:ident),+), $body:expr) => {
+            slice_kernel! {
+                pub(super) unsafe fn $name($($in => $x),+; out) [$T; $L],
+                target_feature = "avx2", vec = __m256i,
+                load = _mm256_loadu_si256, store = _mm256_storeu_si256,
+                tail = maskmov($mload, $mstore, $mask),
+                body = $body,
+            }
+        };
+    }
+    macro_rules! w64 {
+        ($name:ident, $T:ty, ($($in:ident => $x:ident),+), $body:expr) => {
+            wide!($name, $T, 4, lanes64, _mm256_maskload_epi64, _mm256_maskstore_epi64,
+                ($($in => $x),+), $body);
+        };
+    }
+    macro_rules! w32 {
+        ($name:ident, $T:ty, ($($in:ident => $x:ident),+), $body:expr) => {
+            wide!($name, $T, 8, lanes32, _mm256_maskload_epi32, _mm256_maskstore_epi32,
+                ($($in => $x),+), $body);
+        };
+    }
+
+    /// `x` with the 64-bit sign bits flipped (unsigned order as signed).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn flip64(x: __m256i) -> __m256i {
+        _mm256_xor_si256(x, _mm256_set1_epi64x(i64::MIN))
+    }
+    /// `x` with the 32-bit sign bits flipped.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn flip32(x: __m256i) -> __m256i {
+        _mm256_xor_si256(x, _mm256_set1_epi32(i32::MIN))
+    }
+    /// All bits inverted.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn not(x: __m256i) -> __m256i {
+        _mm256_xor_si256(x, _mm256_set1_epi32(-1))
+    }
+    /// Wrapping 64-bit multiply from 32-bit halves (`mullo_u64x4`'s body).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn mullo64(a: __m256i, b: __m256i) -> __m256i {
+        let lo = _mm256_mul_epu32(a, b);
+        let cross = _mm256_add_epi64(
+            _mm256_mul_epu32(_mm256_srli_epi64::<32>(a), b),
+            _mm256_mul_epu32(a, _mm256_srli_epi64::<32>(b)),
+        );
+        _mm256_add_epi64(lo, _mm256_slli_epi64::<32>(cross))
+    }
+    /// Wrapping 64-bit `abs` by the broadcast sign (`abs_i64x4`'s body).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn abs64(a: __m256i) -> __m256i {
+        let sign = _mm256_srai_epi32::<31>(_mm256_shuffle_epi32::<0xF5>(a));
+        _mm256_sub_epi64(_mm256_xor_si256(a, sign), sign)
+    }
+
+    w64!(cmpgt_u64, u64, (a => x, b => y), _mm256_cmpgt_epi64(flip64(x), flip64(y)));
+    w64!(cmple_u64, u64, (a => x, b => y), not(_mm256_cmpgt_epi64(flip64(x), flip64(y))));
+    w64!(cmpge_u64, u64, (a => x, b => y), not(_mm256_cmpgt_epi64(flip64(y), flip64(x))));
+    w64!(cmple_i64, i64, (a => x, b => y), not(_mm256_cmpgt_epi64(x, y)));
+    w64!(cmpge_i64, i64, (a => x, b => y), not(_mm256_cmpgt_epi64(y, x)));
+    w64!(min_i64, i64, (a => x, b => y), _mm256_blendv_epi8(x, y, _mm256_cmpgt_epi64(x, y)));
+    w64!(max_i64, i64, (a => x, b => y), _mm256_blendv_epi8(x, y, _mm256_cmpgt_epi64(y, x)));
+    w64!(min_u64, u64, (a => x, b => y),
+        _mm256_blendv_epi8(x, y, _mm256_cmpgt_epi64(flip64(x), flip64(y))));
+    w64!(max_u64, u64, (a => x, b => y),
+        _mm256_blendv_epi8(x, y, _mm256_cmpgt_epi64(flip64(y), flip64(x))));
+    w64!(mullo_u64, u64, (a => x, b => y), mullo64(x, y));
+    w64!(mullo_i64, i64, (a => x, b => y), mullo64(x, y));
+    w64!(abs_i64, i64, (a => x), abs64(x));
+    w32!(cmpgt_u32, u32, (a => x, b => y), _mm256_cmpgt_epi32(flip32(x), flip32(y)));
+    w32!(cmple_u32, u32, (a => x, b => y), _mm256_cmpeq_epi32(_mm256_min_epu32(x, y), x));
+    w32!(cmpge_u32, u32, (a => x, b => y), _mm256_cmpeq_epi32(_mm256_max_epu32(x, y), x));
+    w32!(cmple_i32, i32, (a => x, b => y), not(_mm256_cmpgt_epi32(x, y)));
+    w32!(cmpge_i32, i32, (a => x, b => y), not(_mm256_cmpgt_epi32(y, x)));
+
+    /// [`byte_shift`]'s kinds.
+    pub(super) const SHL: u8 = 0;
+    pub(super) const SHR: u8 = 1;
+    pub(super) const SRA: u8 = 2;
+
+    /// One vector of [`byte_shift`]: the 16-bit shift and a byte mask for
+    /// `SHL` / `SHR`, sign-extended halves and a saturating pack for `SRA`
+    /// (the bodies of `shl_u8x32` / `shr_u8x32` / `sra_i8x32`).
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn byte_shift_v<const IMM: u32, const KIND: u8>(v: __m256i) -> __m256i {
+        let shift = IMM & 7;
+        let count = _mm_cvtsi32_si128(shift as i32);
+        match KIND {
+            SHL => _mm256_and_si256(
+                _mm256_sll_epi16(v, count),
+                _mm256_set1_epi8(((0xFFu32 << shift) & 0xFF) as u8 as i8),
+            ),
+            SHR => _mm256_and_si256(
+                _mm256_srl_epi16(v, count),
+                _mm256_set1_epi8((0xFFu32 >> shift) as u8 as i8),
+            ),
+            _ => {
+                let lo = _mm256_srai_epi16::<8>(_mm256_unpacklo_epi8(v, v));
+                let hi = _mm256_srai_epi16::<8>(_mm256_unpackhi_epi8(v, v));
+                _mm256_packs_epi16(_mm256_sra_epi16(lo, count), _mm256_sra_epi16(hi, count))
+            }
+        }
+    }
+
+    /// The byte shifts by `IMM & 7` (bits as `u8`; `SRA` reads them as
+    /// `i8`): whole vectors, then one overlapping vector (or scalar below
+    /// one vector).
+    ///
+    /// # Safety
+    /// The caller proved AVX2.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn byte_shift<const IMM: u32, const KIND: u8>(a: &[u8], out: &mut [u8]) {
+        let n = a.len();
+        assert_eq!(out.len(), n);
+        let one = |a: &[u8], out: &mut [u8], i: usize| {
+            // SAFETY: the callers keep `i + 32 <= n`.
+            unsafe {
+                let v = _mm256_loadu_si256(a.as_ptr().add(i).cast());
+                _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), byte_shift_v::<IMM, KIND>(v));
+            }
+        };
+        let mut i = 0;
+        while i + 32 <= n {
+            one(a, out, i);
+            i += 32;
+        }
+        if i < n {
+            if n >= 32 {
+                one(a, out, n - 32);
+            } else {
+                for (o, &x) in out[i..].iter_mut().zip(&a[i..]) {
+                    *o = match KIND {
+                        SHL => x.wrapping_shl(IMM),
+                        SHR => x.wrapping_shr(IMM),
+                        _ => x.cast_signed().wrapping_shr(IMM).cast_unsigned(),
+                    };
+                }
+            }
+        }
+    }
+}
+
+impl Avx2 {
+    /// `out[i] = min(max(a[i], lo[i]), hi[i])` (`vpcmpgtq` + blends, `vpmaskmovq` tail).
+    ///
+    /// # Panics
+    /// Length mismatch among `a`, `lo`, `hi`, `out`.
+    pub(crate) fn clamp_i64_slice(self, a: &[i64], lo: &[i64], hi: &[i64], out: &mut [i64]) {
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::clamp_i64(a, lo, hi, out) }
+    }
+    /// As [`clamp_i64_slice`](Self::clamp_i64_slice), unsigned (sign-bit flips).
+    ///
+    /// # Panics
+    /// Length mismatch among `a`, `lo`, `hi`, `out`.
+    pub(crate) fn clamp_u64_slice(self, a: &[u64], lo: &[u64], hi: &[u64], out: &mut [u64]) {
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::clamp_u64(a, lo, hi, out) }
+    }
+    /// `out[i] = min(max(a[i], lo[i]), hi[i])` (`vpmaxsd` + `vpminsd`, `vpmaskmovd` tail).
+    ///
+    /// # Panics
+    /// Length mismatch among `a`, `lo`, `hi`, `out`.
+    pub(crate) fn clamp_i32_slice(self, a: &[i32], lo: &[i32], hi: &[i32], out: &mut [i32]) {
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::clamp_i32(a, lo, hi, out) }
+    }
+    /// As [`clamp_i32_slice`](Self::clamp_i32_slice), unsigned (`vpmaxud` + `vpminud`).
+    ///
+    /// # Panics
+    /// Length mismatch among `a`, `lo`, `hi`, `out`.
+    pub(crate) fn clamp_u32_slice(self, a: &[u32], lo: &[u32], hi: &[u32], out: &mut [u32]) {
+        // SAFETY: the token proves AVX2.
+        unsafe { kernels::clamp_u32(a, lo, hi, out) }
     }
 }
 

@@ -726,19 +726,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpeq_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i8; 64] = *ac;
-            let bv: [i8; 64] = *bc;
-            oc.copy_from_slice(&self.cmpeq_i8x64(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x == y { -1 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpeq_i8(a, b, out) }
     }
 
     /// Lane equality mask as `u8` all-1s / 0.
@@ -755,19 +744,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpeq_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u8; 64] = *ac;
-            let bv: [u8; 64] = *bc;
-            oc.copy_from_slice(&self.cmpeq_u8x64(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x == y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpeq_u8(a, b, out) }
     }
 
     /// Lane equality mask: all-1s if equal, else 0 (`vpcmpeqw` via k-mask).
@@ -781,19 +759,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpeq_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i16; 32] = *ac;
-            let bv: [i16; 32] = *bc;
-            oc.copy_from_slice(&self.cmpeq_i16x32(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x == y { -1 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpeq_i16(a, b, out) }
     }
 
     /// Lane equality mask as `u16` all-1s / 0.
@@ -810,19 +777,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpeq_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u16; 32] = *ac;
-            let bv: [u16; 32] = *bc;
-            oc.copy_from_slice(&self.cmpeq_u16x32(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x == y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpeq_u16(a, b, out) }
     }
 
     /// Lane greater-than mask: all-1s if `a>b`, else 0 (`vpcmpgtb` via k-mask).
@@ -836,19 +792,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i8; 64] = *ac;
-            let bv: [i8; 64] = *bc;
-            oc.copy_from_slice(&self.cmpgt_i8x64(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { -1 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpgt_i8(a, b, out) }
     }
 
     /// Unsigned greater-than mask via native `vpcmpgtub` k-mask.
@@ -862,19 +807,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u8; 64] = *ac;
-            let bv: [u8; 64] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u8x64(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpgt_u8(a, b, out) }
     }
 
     /// Lane greater-than mask: all-1s if `a>b`, else 0 (`vpcmpgtw` via k-mask).
@@ -888,19 +822,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [i16; 32] = *ac;
-            let bv: [i16; 32] = *bc;
-            oc.copy_from_slice(&self.cmpgt_i16x32(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { -1 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpgt_i16(a, b, out) }
     }
 
     /// Unsigned greater-than mask via native `vpcmpgtuw` k-mask.
@@ -914,19 +837,8 @@ impl Avx512Bw {
     /// # Panics
     /// `a.len() != b.len() || out.len() != a.len()`.
     pub(crate) fn cmpgt_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for ((ac, bc), oc) in a_chunks.iter().zip(b_chunks).zip(out_chunks.iter_mut()) {
-            let av: [u16; 32] = *ac;
-            let bv: [u16; 32] = *bc;
-            oc.copy_from_slice(&self.cmpgt_u16x32(av, bv));
-        }
-        for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_rem) {
-            *o = if x > y { !0 } else { 0 };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpgt_u16(a, b, out) }
     }
 
     #[inline]
@@ -941,20 +853,16 @@ impl Avx512Bw {
         core::array::from_fn(|i| !self.cmpgt_i8x64(a, b)[i])
     }
     pub(crate) fn cmple_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        self.cmpgt_i8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmple_i8(a, b, out) }
     }
     #[inline]
     pub fn cmpge_i8x64(self, a: [i8; 64], b: [i8; 64]) -> [i8; 64] {
         core::array::from_fn(|i| !self.cmplt_i8x64(a, b)[i])
     }
     pub(crate) fn cmpge_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
-        self.cmplt_i8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpge_i8(a, b, out) }
     }
 
     #[inline]
@@ -969,20 +877,16 @@ impl Avx512Bw {
         core::array::from_fn(|i| !self.cmpgt_u8x64(a, b)[i])
     }
     pub(crate) fn cmple_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        self.cmpgt_u8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmple_u8(a, b, out) }
     }
     #[inline]
     pub fn cmpge_u8x64(self, a: [u8; 64], b: [u8; 64]) -> [u8; 64] {
         core::array::from_fn(|i| !self.cmplt_u8x64(a, b)[i])
     }
     pub(crate) fn cmpge_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
-        self.cmplt_u8_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpge_u8(a, b, out) }
     }
 
     #[inline]
@@ -997,20 +901,16 @@ impl Avx512Bw {
         core::array::from_fn(|i| !self.cmpgt_i16x32(a, b)[i])
     }
     pub(crate) fn cmple_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        self.cmpgt_i16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmple_i16(a, b, out) }
     }
     #[inline]
     pub fn cmpge_i16x32(self, a: [i16; 32], b: [i16; 32]) -> [i16; 32] {
         core::array::from_fn(|i| !self.cmplt_i16x32(a, b)[i])
     }
     pub(crate) fn cmpge_i16_slice(self, a: &[i16], b: &[i16], out: &mut [i16]) {
-        self.cmplt_i16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpge_i16(a, b, out) }
     }
 
     #[inline]
@@ -1025,20 +925,16 @@ impl Avx512Bw {
         core::array::from_fn(|i| !self.cmpgt_u16x32(a, b)[i])
     }
     pub(crate) fn cmple_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        self.cmpgt_u16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmple_u16(a, b, out) }
     }
     #[inline]
     pub fn cmpge_u16x32(self, a: [u16; 32], b: [u16; 32]) -> [u16; 32] {
         core::array::from_fn(|i| !self.cmplt_u16x32(a, b)[i])
     }
     pub(crate) fn cmpge_u16_slice(self, a: &[u16], b: &[u16], out: &mut [u16]) {
-        self.cmplt_u16_slice(a, b, out);
-        for o in out.iter_mut() {
-            *o = !*o;
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::cmpge_u16(a, b, out) }
     }
 
     /// Per-lane select (`vptestmb` + `vpblendmb`). `mask`: all-0/1 (e.g. cmpeq).
@@ -1052,27 +948,8 @@ impl Avx512Bw {
     /// # Panics
     /// Length mismatch among `a`, `b`, `mask`, `out`.
     pub(crate) fn select_i8_slice(self, a: &[i8], b: &[i8], mask: &[i8], out: &mut [i8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(a.len(), mask.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (mask_chunks, mask_rem) = mask.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for (((ac, bc), mc), oc) in a_chunks
-            .iter()
-            .zip(b_chunks)
-            .zip(mask_chunks)
-            .zip(out_chunks.iter_mut())
-        {
-            let av: [i8; 64] = *ac;
-            let bv: [i8; 64] = *bc;
-            let mv: [i8; 64] = *mc;
-            oc.copy_from_slice(&self.select_i8x64(av, bv, mv));
-        }
-        for (((&x, &y), &m), o) in a_rem.iter().zip(b_rem).zip(mask_rem).zip(out_rem) {
-            *o = if m != 0 { y } else { x };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::select_i8(a, b, mask, out) }
     }
 
     /// Per-lane select, `u8` view of [`Avx512Bw::select_i8x64`].
@@ -1090,27 +967,8 @@ impl Avx512Bw {
     /// # Panics
     /// Length mismatch among `a`, `b`, `mask`, `out`.
     pub(crate) fn select_u8_slice(self, a: &[u8], b: &[u8], mask: &[u8], out: &mut [u8]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(a.len(), mask.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<64>();
-        let (b_chunks, b_rem) = b.as_chunks::<64>();
-        let (mask_chunks, mask_rem) = mask.as_chunks::<64>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<64>();
-        for (((ac, bc), mc), oc) in a_chunks
-            .iter()
-            .zip(b_chunks)
-            .zip(mask_chunks)
-            .zip(out_chunks.iter_mut())
-        {
-            let av: [u8; 64] = *ac;
-            let bv: [u8; 64] = *bc;
-            let mv: [u8; 64] = *mc;
-            oc.copy_from_slice(&self.select_u8x64(av, bv, mv));
-        }
-        for (((&x, &y), &m), o) in a_rem.iter().zip(b_rem).zip(mask_rem).zip(out_rem) {
-            *o = if m != 0 { y } else { x };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::select_u8(a, b, mask, out) }
     }
 
     /// Per-lane select (`vptestmw` + `vpblendmw`). `mask`: all-0/1 (e.g. cmpeq).
@@ -1124,27 +982,8 @@ impl Avx512Bw {
     /// # Panics
     /// Length mismatch among `a`, `b`, `mask`, `out`.
     pub(crate) fn select_i16_slice(self, a: &[i16], b: &[i16], mask: &[i16], out: &mut [i16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(a.len(), mask.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (mask_chunks, mask_rem) = mask.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (((ac, bc), mc), oc) in a_chunks
-            .iter()
-            .zip(b_chunks)
-            .zip(mask_chunks)
-            .zip(out_chunks.iter_mut())
-        {
-            let av: [i16; 32] = *ac;
-            let bv: [i16; 32] = *bc;
-            let mv: [i16; 32] = *mc;
-            oc.copy_from_slice(&self.select_i16x32(av, bv, mv));
-        }
-        for (((&x, &y), &m), o) in a_rem.iter().zip(b_rem).zip(mask_rem).zip(out_rem) {
-            *o = if m != 0 { y } else { x };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::select_i16(a, b, mask, out) }
     }
 
     /// Per-lane select, `u16` view of [`Avx512Bw::select_i16x32`].
@@ -1162,27 +1001,8 @@ impl Avx512Bw {
     /// # Panics
     /// Length mismatch among `a`, `b`, `mask`, `out`.
     pub(crate) fn select_u16_slice(self, a: &[u16], b: &[u16], mask: &[u16], out: &mut [u16]) {
-        assert_eq!(a.len(), b.len());
-        assert_eq!(a.len(), mask.len());
-        assert_eq!(out.len(), a.len());
-        let (a_chunks, a_rem) = a.as_chunks::<32>();
-        let (b_chunks, b_rem) = b.as_chunks::<32>();
-        let (mask_chunks, mask_rem) = mask.as_chunks::<32>();
-        let (out_chunks, out_rem) = out.as_chunks_mut::<32>();
-        for (((ac, bc), mc), oc) in a_chunks
-            .iter()
-            .zip(b_chunks)
-            .zip(mask_chunks)
-            .zip(out_chunks.iter_mut())
-        {
-            let av: [u16; 32] = *ac;
-            let bv: [u16; 32] = *bc;
-            let mv: [u16; 32] = *mc;
-            oc.copy_from_slice(&self.select_u16x32(av, bv, mv));
-        }
-        for (((&x, &y), &m), o) in a_rem.iter().zip(b_rem).zip(mask_rem).zip(out_rem) {
-            *o = if m != 0 { y } else { x };
-        }
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::select_u16(a, b, mask, out) }
     }
 }
 
@@ -1465,6 +1285,240 @@ avx512bw_u16_binop_masked!(
     "Per-lane rounded unsigned average, `(a+b+1)/2`, where `mask` bit is set, else copied from `src` (`vpavgw`, merge-masked).",
     "Per-lane rounded unsigned average, `(a+b+1)/2`, where `mask` bit is set, else zero (`vpavgw`, zero-masked)."
 );
+
+/// Whole-slice compare and select kernels (`slice_kernel!`): a `k`-mask
+/// compare widened to all-ones lanes, or a `vptestm` + `vpblendm` select;
+/// masked tail.
+mod kernels {
+    use super::super::super::macros::slice_kernel;
+    use crate::x86::arch::*;
+
+    macro_rules! cmp {
+        ($name:ident, $T:ty, $L:literal, $M:ty, $mload:ident, $mstore:ident, $set1:ident,
+         $cmp:ident) => {
+            slice_kernel! {
+                pub(super) unsafe fn $name(a => x, b => y; out) [$T; $L],
+                target_feature = "avx512bw", vec = __m512i,
+                load = _mm512_loadu_si512, store = _mm512_storeu_si512,
+                tail = masked($mload, $mstore, $M),
+                body = $set1($cmp(x, y), -1),
+            }
+        };
+    }
+    macro_rules! cmps {
+        ($T:ty, $L:literal, $M:ty, $mload:ident, $mstore:ident, $set1:ident;
+         $($name:ident = $cmp:ident),+) => {
+            $(cmp!($name, $T, $L, $M, $mload, $mstore, $set1, $cmp);)+
+        };
+    }
+    cmps!(i8, 64, __mmask64, _mm512_maskz_loadu_epi8, _mm512_mask_storeu_epi8, _mm512_maskz_set1_epi8;
+        cmpeq_i8 = _mm512_cmpeq_epi8_mask, cmpgt_i8 = _mm512_cmpgt_epi8_mask,
+        cmple_i8 = _mm512_cmple_epi8_mask, cmpge_i8 = _mm512_cmpge_epi8_mask);
+    cmps!(u8, 64, __mmask64, _mm512_maskz_loadu_epi8, _mm512_mask_storeu_epi8, _mm512_maskz_set1_epi8;
+        cmpeq_u8 = _mm512_cmpeq_epu8_mask, cmpgt_u8 = _mm512_cmpgt_epu8_mask,
+        cmple_u8 = _mm512_cmple_epu8_mask, cmpge_u8 = _mm512_cmpge_epu8_mask);
+    cmps!(i16, 32, __mmask32, _mm512_maskz_loadu_epi16, _mm512_mask_storeu_epi16, _mm512_maskz_set1_epi16;
+        cmpeq_i16 = _mm512_cmpeq_epi16_mask, cmpgt_i16 = _mm512_cmpgt_epi16_mask,
+        cmple_i16 = _mm512_cmple_epi16_mask, cmpge_i16 = _mm512_cmpge_epi16_mask);
+    cmps!(u16, 32, __mmask32, _mm512_maskz_loadu_epi16, _mm512_mask_storeu_epi16, _mm512_maskz_set1_epi16;
+        cmpeq_u16 = _mm512_cmpeq_epu16_mask, cmpgt_u16 = _mm512_cmpgt_epu16_mask,
+        cmple_u16 = _mm512_cmple_epu16_mask, cmpge_u16 = _mm512_cmpge_epu16_mask);
+
+    macro_rules! select {
+        ($name:ident, $T:ty, $L:literal, $M:ty, $mload:ident, $mstore:ident, $test:ident, $blend:ident) => {
+            slice_kernel! {
+                pub(super) unsafe fn $name(a => x, b => y, mask => m; out) [$T; $L],
+                target_feature = "avx512bw", vec = __m512i,
+                load = _mm512_loadu_si512, store = _mm512_storeu_si512,
+                tail = masked($mload, $mstore, $M),
+                body = $blend($test(m, m), x, y),
+            }
+        };
+    }
+    select!(
+        select_i8,
+        i8,
+        64,
+        __mmask64,
+        _mm512_maskz_loadu_epi8,
+        _mm512_mask_storeu_epi8,
+        _mm512_test_epi8_mask,
+        _mm512_mask_blend_epi8
+    );
+    select!(
+        select_u8,
+        u8,
+        64,
+        __mmask64,
+        _mm512_maskz_loadu_epi8,
+        _mm512_mask_storeu_epi8,
+        _mm512_test_epi8_mask,
+        _mm512_mask_blend_epi8
+    );
+    select!(
+        select_i16,
+        i16,
+        32,
+        __mmask32,
+        _mm512_maskz_loadu_epi16,
+        _mm512_mask_storeu_epi16,
+        _mm512_test_epi16_mask,
+        _mm512_mask_blend_epi16
+    );
+    select!(
+        select_u16,
+        u16,
+        32,
+        __mmask32,
+        _mm512_maskz_loadu_epi16,
+        _mm512_mask_storeu_epi16,
+        _mm512_test_epi16_mask,
+        _mm512_mask_blend_epi16
+    );
+
+    /// Wrapping 8-bit multiply: `vpmullw` on the even bytes and on the odd
+    /// bytes shifted down, then a byte blend (no 8-bit multiply on x86).
+    #[inline]
+    #[target_feature(enable = "avx512bw")]
+    fn mullo_epi8(a: __m512i, b: __m512i) -> __m512i {
+        let even = _mm512_mullo_epi16(a, b);
+        let odd = _mm512_mullo_epi16(_mm512_srli_epi16::<8>(a), _mm512_srli_epi16::<8>(b));
+        _mm512_mask_blend_epi8(0xAAAA_AAAA_AAAA_AAAA, even, _mm512_slli_epi16::<8>(odd))
+    }
+    slice_kernel! {
+        pub(super) unsafe fn mul_u8(a => x, b => y; out) [u8; 64],
+        target_feature = "avx512bw", vec = __m512i,
+        load = _mm512_loadu_si512, store = _mm512_storeu_si512,
+        tail = masked(_mm512_maskz_loadu_epi8, _mm512_mask_storeu_epi8, __mmask64),
+        body = mullo_epi8(x, y),
+    }
+
+    /// The byte shift kinds (as the AVX2 `byte_shift`).
+    pub(super) const SHL: u8 = 0;
+    pub(super) const SHR: u8 = 1;
+    pub(super) const SRA: u8 = 2;
+
+    #[inline]
+    #[target_feature(enable = "avx512bw")]
+    fn byte_shift_v<const IMM: u32, const KIND: u8>(v: __m512i) -> __m512i {
+        let shift = IMM & 7;
+        let count = _mm_cvtsi32_si128(shift as i32);
+        match KIND {
+            SHL => _mm512_and_si512(
+                _mm512_sll_epi16(v, count),
+                _mm512_set1_epi8(((0xFFu32 << shift) & 0xFF) as u8 as i8),
+            ),
+            SHR => _mm512_and_si512(
+                _mm512_srl_epi16(v, count),
+                _mm512_set1_epi8((0xFFu32 >> shift) as u8 as i8),
+            ),
+            _ => {
+                let lo = _mm512_srai_epi16::<8>(_mm512_unpacklo_epi8(v, v));
+                let hi = _mm512_srai_epi16::<8>(_mm512_unpackhi_epi8(v, v));
+                _mm512_packs_epi16(_mm512_sra_epi16(lo, count), _mm512_sra_epi16(hi, count))
+            }
+        }
+    }
+
+    /// Byte shifts by `IMM & 7` on `zmm` (bits as `u8`; `SRA` reads them as
+    /// `i8`), masked tail.
+    ///
+    /// # Safety
+    /// The caller proved AVX-512BW.
+    #[target_feature(enable = "avx512bw")]
+    pub(super) unsafe fn byte_shift<const IMM: u32, const KIND: u8>(a: &[u8], out: &mut [u8]) {
+        let n = a.len();
+        assert_eq!(out.len(), n);
+        let (pa, po) = (a.as_ptr(), out.as_mut_ptr());
+        let mut i = 0;
+        // SAFETY: whole vectors below `n`; the tail enables lanes below `n` only.
+        unsafe {
+            while i + 64 <= n {
+                let v = _mm512_loadu_si512(pa.add(i).cast());
+                _mm512_storeu_si512(po.add(i).cast(), byte_shift_v::<IMM, KIND>(v));
+                i += 64;
+            }
+            if i < n {
+                let k = ((1u64 << (n - i)) - 1) as __mmask64;
+                let v = _mm512_maskz_loadu_epi8(k, pa.add(i).cast());
+                _mm512_mask_storeu_epi8(po.add(i).cast(), k, byte_shift_v::<IMM, KIND>(v));
+            }
+        }
+    }
+}
+
+/// `i8` slices as `u8` (same layout) for the bit-pattern kernels.
+fn as_u8(a: &[i8]) -> &[u8] {
+    // SAFETY: `i8` and `u8` have the same size and alignment.
+    unsafe { core::slice::from_raw_parts(a.as_ptr().cast(), a.len()) }
+}
+/// [`as_u8`] for the output.
+fn as_u8_mut(a: &mut [i8]) -> &mut [u8] {
+    // SAFETY: as in `as_u8`.
+    unsafe { core::slice::from_raw_parts_mut(a.as_mut_ptr().cast(), a.len()) }
+}
+
+/// Byte multiply and shifts on `zmm` (no AVX-512 byte multiply or byte
+/// shift instruction: the 16-bit ones plus masks, as on AVX2, at twice the
+/// width).
+impl Avx512Bw {
+    /// `out[i] = a[i].wrapping_mul(b[i])`: `vpmullw` on even and odd bytes, byte blend.
+    ///
+    /// # Panics
+    /// `a.len() != b.len() || out.len() != a.len()`.
+    pub(crate) fn mul_u8_slice(self, a: &[u8], b: &[u8], out: &mut [u8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::mul_u8(a, b, out) }
+    }
+    /// [`mul_u8_slice`](Self::mul_u8_slice) on `i8` (the same bits).
+    ///
+    /// # Panics
+    /// `a.len() != b.len() || out.len() != a.len()`.
+    pub(crate) fn mul_i8_slice(self, a: &[i8], b: &[i8], out: &mut [i8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::mul_u8(as_u8(a), as_u8(b), as_u8_mut(out)) }
+    }
+    /// `out[i] = a[i].wrapping_shl(IMM)`.
+    ///
+    /// # Panics
+    /// `out.len() != a.len()`.
+    pub(crate) fn shl_u8_slice<const IMM: u32>(self, a: &[u8], out: &mut [u8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHL }>(a, out) }
+    }
+    /// `out[i] = a[i].wrapping_shl(IMM)` (`i8`).
+    ///
+    /// # Panics
+    /// `out.len() != a.len()`.
+    pub(crate) fn shl_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHL }>(as_u8(a), as_u8_mut(out)) }
+    }
+    /// `out[i] = a[i].wrapping_shr(IMM)` (logical).
+    ///
+    /// # Panics
+    /// `out.len() != a.len()`.
+    pub(crate) fn shr_u8_slice<const IMM: u32>(self, a: &[u8], out: &mut [u8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHR }>(a, out) }
+    }
+    /// `out[i] = ((a[i] as u8) >> (IMM & 7)) as i8` (logical).
+    ///
+    /// # Panics
+    /// `out.len() != a.len()`.
+    pub(crate) fn shr_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SHR }>(as_u8(a), as_u8_mut(out)) }
+    }
+    /// `out[i] = a[i].wrapping_shr(IMM)` (arithmetic).
+    ///
+    /// # Panics
+    /// `out.len() != a.len()`.
+    pub(crate) fn sra_i8_slice<const IMM: u32>(self, a: &[i8], out: &mut [i8]) {
+        // SAFETY: the token proves AVX-512BW.
+        unsafe { kernels::byte_shift::<IMM, { kernels::SRA }>(as_u8(a), as_u8_mut(out)) }
+    }
+}
 
 #[cfg(test)]
 #[path = "../../test/ops/avx512/avx512bw.rs"]

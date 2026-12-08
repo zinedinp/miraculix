@@ -10,7 +10,7 @@ macro_rules! slice_binop_matches_scalar_test {
             let Some(t) = <$Token>::detect() else {
                 return;
             };
-            for len in [0usize, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 100] {
+            for len in (0usize..=70).chain([100]) {
                 let a: Vec<$Elem> = (0..len).map(|i| i as $Elem + 1 as $Elem).collect();
                 let b: Vec<$Elem> = (0..len).map(|i| (len - i) as $Elem + 1 as $Elem).collect();
                 let mut out = vec![Default::default(); len];

@@ -4272,6 +4272,90 @@ unsafe fn partial_store_u64x8_intrinsic(ptr: *mut u64, mask: u8, v: &[u64; 8]) {
     }
 }
 
+/// Whole-slice `clamp` kernels (`slice_kernel!`): native 64/32-bit
+/// `min`/`max`, masked tail.
+mod kernels {
+    use super::super::super::macros::slice_kernel;
+    use crate::x86::arch::*;
+
+    macro_rules! clamp {
+        ($name:ident, $T:ty, $L:literal, $M:ty, $mload:ident, $mstore:ident, $max:ident, $min:ident) => {
+            slice_kernel! {
+                pub(super) unsafe fn $name(a => x, lo => l, hi => h; out) [$T; $L],
+                target_feature = "avx512f", vec = __m512i,
+                load = _mm512_loadu_si512, store = _mm512_storeu_si512,
+                tail = masked($mload, $mstore, $M),
+                body = $min($max(x, l), h),
+            }
+        };
+    }
+    clamp!(
+        clamp_i64,
+        i64,
+        8,
+        __mmask8,
+        _mm512_maskz_loadu_epi64,
+        _mm512_mask_storeu_epi64,
+        _mm512_max_epi64,
+        _mm512_min_epi64
+    );
+    clamp!(
+        clamp_u64,
+        u64,
+        8,
+        __mmask8,
+        _mm512_maskz_loadu_epi64,
+        _mm512_mask_storeu_epi64,
+        _mm512_max_epu64,
+        _mm512_min_epu64
+    );
+    clamp!(
+        clamp_i32,
+        i32,
+        16,
+        __mmask16,
+        _mm512_maskz_loadu_epi32,
+        _mm512_mask_storeu_epi32,
+        _mm512_max_epi32,
+        _mm512_min_epi32
+    );
+    clamp!(
+        clamp_u32,
+        u32,
+        16,
+        __mmask16,
+        _mm512_maskz_loadu_epi32,
+        _mm512_mask_storeu_epi32,
+        _mm512_max_epu32,
+        _mm512_min_epu32
+    );
+}
+
+/// `out[i] = min(max(a[i], lo[i]), hi[i])`: `vpmax*` then `vpmin*`, one
+/// pass, masked tail.
+macro_rules! clamp_methods {
+    ($($m:ident, $k:ident, $T:ty;)+) => {
+        impl Avx512f {
+            $(
+                #[doc = concat!("`out[i] = min(max(a[i], lo[i]), hi[i])` (`", stringify!($T), "`), one pass, masked tail.")]
+                ///
+                /// # Panics
+                /// Length mismatch among `a`, `lo`, `hi`, `out`.
+                pub(crate) fn $m(self, a: &[$T], lo: &[$T], hi: &[$T], out: &mut [$T]) {
+                    // SAFETY: the token proves AVX-512F.
+                    unsafe { kernels::$k(a, lo, hi, out) }
+                }
+            )+
+        }
+    };
+}
+clamp_methods! {
+    clamp_i64_slice, clamp_i64, i64;
+    clamp_u64_slice, clamp_u64, u64;
+    clamp_i32_slice, clamp_i32, i32;
+    clamp_u32_slice, clamp_u32, u32;
+}
+
 #[cfg(test)]
 #[path = "../../test/ops/avx512/avx512f.rs"]
 mod tests;

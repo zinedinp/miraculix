@@ -13,8 +13,8 @@
 //! (`crate::circle`), which need `f64` lanes for `f32` too. Neon flushes
 //! subnormals to zero, so the `f32` kernels are guarded
 //! (`poly_slices_ftz!`): a vector that meets a value below `f32::MIN_POSITIVE`
-//! (including zero) is redone in scalar, and a subnormal coefficient sends
-//! the whole call to the scalar path.
+//! (including zero) or a NaN is redone in scalar, and a subnormal
+//! coefficient sends the whole call to the scalar path.
 
 use super::ops::neon::Neon;
 use super::ops::vfpv4neon::Vfpv4Neon;
@@ -23,7 +23,11 @@ use crate::calculus::slices::{poly_slices, poly_slices_ftz};
 use crate::lanes::Elem;
 
 /// The tracker of `poly_slices_ftz!` over an `aarch32::poly` binding: the
-/// lane-wise minimum of `|v|`.
+/// lane-wise minimum of `|v|`. `vminq_f32` makes a lane NaN once a NaN
+/// meets it, which would hide an earlier flushed value (a subnormal `x`
+/// flushed to 0, then `inf * 0`: NaN where the scalar path has an
+/// infinity), so `flagged` treats NaN as flagged: any lane not `>=
+/// MIN_POSITIVE`. A vector with a NaN anywhere is redone in scalar.
 macro_rules! ftz_ops {
     ($name:ident, $base:ident, $feat:literal) => {
         #[allow(dead_code, reason = "a binding is a complete op set")]
@@ -43,9 +47,10 @@ macro_rules! ftz_ops {
             #[inline]
             #[target_feature(enable = $feat)]
             pub(crate) fn flagged(lo: float32x4_t) -> bool {
-                let m = vcltq_f32(lo, vdupq_n_f32(f32::MIN_POSITIVE));
-                let p = vpmax_u32(vget_low_u32(m), vget_high_u32(m));
-                vget_lane_u32::<0>(vpmax_u32(p, p)) != 0
+                // All ones in the lanes that are fine; a NaN compares false.
+                let m = vcgeq_f32(lo, vdupq_n_f32(f32::MIN_POSITIVE));
+                let p = vpmin_u32(vget_low_u32(m), vget_high_u32(m));
+                vget_lane_u32::<0>(vpmin_u32(p, p)) == 0
             }
         }
     };

@@ -21,9 +21,10 @@ use crate::calculus::integrate::{
 use crate::calculus::slices::poly_slices;
 use crate::lanes::Elem;
 
-/// The masked tail of the AVX-512 polynomial kernels (`poly_slices!`
-/// `tail = ..`): elements `i..i + n`, `n < LANES` or `n == LANES`. `f64` and
-/// `f32` at 256 bit (`Avx512Ymm`), `zmm::*` at 512 bit.
+/// The masked tail of the polynomial kernels (`poly_slices!` `tail = ..`):
+/// elements `i..i + n`, `n < LANES` or `n == LANES`. `f64` and `f32` at 256
+/// bit with `k` masks (`Avx512Ymm`), `zmm::*` at 512 bit, `avx::*` with
+/// `vmaskmov` for the AVX kernels.
 mod masked {
     #[cfg(target_arch = "x86")]
     use core::arch::x86::*;
@@ -89,6 +90,85 @@ mod masked {
         _mm256_mask_storeu_ps
     );
 
+    /// The same for the AVX kernels (`Avx2Fma`, `Avx2`, `Avx`): `vmaskmovpd`
+    /// / `vmaskmovps` (AVX; masked-off lanes are not accessed and load as
+    /// zero, any alignment) with the mask of `n` lanes read from a window
+    /// of `-1`s then `0`s instead of a padded copy through the stack.
+    pub(crate) mod avx {
+        use super::*;
+        macro_rules! io_avx {
+            ($t:ident, $v:ty, $lanes:literal, $mt:ty,
+             $load:ident, $store:ident, $mload:ident, $mstore:ident) => {
+                pub(crate) mod $t {
+                    use super::*;
+                    static WINDOW: [$mt; 2 * $lanes] = {
+                        let mut w = [0; 2 * $lanes];
+                        let mut k = 0;
+                        while k < $lanes {
+                            w[k] = -1;
+                            k += 1;
+                        }
+                        w
+                    };
+                    /// Lanes `..n` set (`n <= LANES`).
+                    #[inline]
+                    #[target_feature(enable = "avx")]
+                    fn mask(n: usize) -> __m256i {
+                        let w = &WINDOW[$lanes - n..][..$lanes];
+                        // SAFETY: `w` is 32 bytes.
+                        unsafe { _mm256_loadu_si256(w.as_ptr().cast()) }
+                    }
+                    #[inline]
+                    #[target_feature(enable = "avx")]
+                    pub(crate) fn load_part(x: &[$t], i: usize, n: usize) -> $v {
+                        let x = &x[i..i + n];
+                        // SAFETY: lanes `n..` are masked off (not accessed).
+                        unsafe {
+                            if n == $lanes {
+                                $load(x.as_ptr())
+                            } else {
+                                $mload(x.as_ptr(), mask(n))
+                            }
+                        }
+                    }
+                    #[inline]
+                    #[target_feature(enable = "avx")]
+                    pub(crate) fn store_part(out: &mut [$t], i: usize, n: usize, v: $v) {
+                        let out = &mut out[i..i + n];
+                        // SAFETY: as in `load_part`.
+                        unsafe {
+                            if n == $lanes {
+                                $store(out.as_mut_ptr(), v)
+                            } else {
+                                $mstore(out.as_mut_ptr(), mask(n), v)
+                            }
+                        }
+                    }
+                }
+            };
+        }
+        io_avx!(
+            f64,
+            __m256d,
+            4,
+            i64,
+            _mm256_loadu_pd,
+            _mm256_storeu_pd,
+            _mm256_maskload_pd,
+            _mm256_maskstore_pd
+        );
+        io_avx!(
+            f32,
+            __m256,
+            8,
+            i32,
+            _mm256_loadu_ps,
+            _mm256_storeu_ps,
+            _mm256_maskload_ps,
+            _mm256_maskstore_ps
+        );
+    }
+
     /// The same for the 512-bit kernels (AVX-512F alone).
     pub(crate) mod zmm {
         use super::*;
@@ -146,11 +226,11 @@ macro_rules! poly_kernels {
             }
             #[target_feature(enable = "avx,fma")]
             fn k256f<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
-                poly_slices!(crate::x86::poly::$avx_fma; fused, D; c, x, p, d);
+                poly_slices!(crate::x86::poly::$avx_fma; fused, D; c, x, p, d; tail = masked::avx::$m);
             }
             #[target_feature(enable = "avx")]
             fn k256<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
-                poly_slices!(crate::x86::poly::$avx; plain, D; c, x, p, d);
+                poly_slices!(crate::x86::poly::$avx; plain, D; c, x, p, d; tail = masked::avx::$m);
             }
             #[target_feature(enable = "sse2")]
             fn k128<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
@@ -158,7 +238,7 @@ macro_rules! poly_kernels {
             }
             #[target_feature(enable = "avx2")]
             fn k256s<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
-                poly_slices!(crate::x86::poly::$avx2_soft; fused, D; c, x, p, d);
+                poly_slices!(crate::x86::poly::$avx2_soft; fused, D; c, x, p, d; tail = masked::avx::$m);
             }
             #[target_feature(enable = "sse2")]
             fn k128s<const D: bool>(c: &[$t], x: &[$t], p: &mut [$t], d: &mut [$t]) {
@@ -274,7 +354,43 @@ mod scan {
     #[allow(dead_code, reason = "a binding is a complete op set")]
     pub(crate) mod ymm {
         use super::*;
+        use crate::lanes::Elem;
         pub(crate) use crate::x86::poly::avx_f64::*;
+        /// The partial last block by `k`-masked loads (`f32` widened) and
+        /// stores (`cumulative_scan!` `tail = ..`): no zero-padded array on
+        /// the stack, which LLVM clears with `zmm` stores once AVX-512F is
+        /// enabled. Elements `i..i + n`, `n <= LANES`.
+        #[inline]
+        #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
+        pub(crate) fn load_part<E: Elem>(a: &[E], i: usize, n: usize) -> __m256d {
+            const { assert!(size_of::<E>() == if E::NARROW { 4 } else { 8 }) };
+            let a = &a[i..i + n];
+            let m = ((1u32 << n) - 1) as __mmask8;
+            // SAFETY: lanes `n..` are masked off (not accessed, read as
+            // zero); `E` is `f32` exactly when `NARROW` (its size is checked).
+            unsafe {
+                if E::NARROW {
+                    _mm256_cvtps_pd(_mm_maskz_loadu_ps(m, a.as_ptr().cast()))
+                } else {
+                    _mm256_maskz_loadu_pd(m, a.as_ptr().cast())
+                }
+            }
+        }
+        #[inline]
+        #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
+        pub(crate) fn store_part<E: Elem>(out: &mut [E], i: usize, n: usize, v: __m256d) {
+            const { assert!(size_of::<E>() == if E::NARROW { 4 } else { 8 }) };
+            let out = &mut out[i..i + n];
+            let m = ((1u32 << n) - 1) as __mmask8;
+            // SAFETY: as in `load_part`.
+            unsafe {
+                if E::NARROW {
+                    _mm_mask_storeu_ps(out.as_mut_ptr().cast(), m, _mm256_cvtpd_ps(v));
+                } else {
+                    _mm256_mask_storeu_pd(out.as_mut_ptr().cast(), m, v);
+                }
+            }
+        }
         /// `s` = 1 or 2 (`valignq ymm`, AVX-512VL).
         #[inline]
         #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
@@ -318,7 +434,7 @@ pub(crate) fn cumulative_with<T: Elem, const COMP: bool>(
     }
     #[target_feature(enable = "avx2,fma,avx512f,avx512vl,avx512dq")]
     fn c_ymm<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
-        cumulative_scan!(scan::ymm; COMP; y, h, out);
+        cumulative_scan!(scan::ymm; COMP; y, h, out; tail = scan::ymm);
     }
     #[target_feature(enable = "avx")]
     fn c256<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {

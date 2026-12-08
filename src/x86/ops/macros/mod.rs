@@ -6,6 +6,7 @@ mod binop;
 mod cvt;
 mod reduce;
 mod shift;
+mod slice;
 mod structural;
 mod ternop;
 #[cfg(test)]
@@ -16,6 +17,7 @@ pub(crate) use binop::*;
 pub(crate) use cvt::*;
 pub(crate) use reduce::*;
 pub(crate) use shift::*;
+pub(crate) use slice::*;
 pub(crate) use structural::*;
 pub(crate) use ternop::*;
 #[cfg(test)]

@@ -4,7 +4,9 @@
 /// `p[i] = poly(c; x[i])` (and `d[i] = poly'(c; x[i])` if `$D`) over binding
 /// `B`, in the element type. The body takes [`poly_k`] vectors at a time
 /// (independent Horner chains, one `splat` per coefficient), then one vector
-/// at a time with the tail padded to a full vector. Each element sees the
+/// at a time with the tail padded to a full vector; a scalar binding (one
+/// lane) takes [`poly_k_scalar`] elements, then 8 and 4, as arrays LLVM can
+/// vectorize, before the one-at-a-time tail. Each element sees the
 /// operations of `horner_dyn` / `horner_dyn_d` in the same order either way.
 /// With `; tail = $io`, the last vector comes from `$io::load_part(x, i, n)`
 /// and goes out through `$io::store_part(out, i, n, v)` (masked loads and
@@ -24,6 +26,44 @@ macro_rules! poly_slices {
         use $io as io;
         io::store_part($o, $i, $n, $v)
     }};
+    (@fused plain) => { false };
+    (@fused fused) => { true };
+    // A main loop on a one-lane binding (`L == 1`, so `b::V` is the
+    // element) from `$i` on: `$KS` elements per block as arrays, so no
+    // bounds checks and LLVM may vectorize the block. Advances `$i`.
+    (@scalar $b:ident, $fam:ident, $D:ident, $KS:ident; $top:ident, $rest:ident,
+     $i:ident, $x:ident, $p:ident, $d:ident) => {{
+        if $x.len() - $i >= $KS {
+            let (xs, _) = $x[$i..].as_chunks::<$KS>();
+            let (ps, _) = $p[$i..].as_chunks_mut::<$KS>();
+            let (ds, _) = $d[if $D { $i } else { 0 }..].as_chunks_mut::<$KS>();
+            let zero = $b::splat(Default::default());
+            for (j, (xc, pc)) in xs.iter().zip(ps).enumerate() {
+                let xv: [_; $KS] =
+                    core::array::from_fn(|e| $b::load(xc[e * L..].first_chunk::<L>().unwrap()));
+                let (mut pv, mut dv) = ([$b::splat($top); $KS], [zero; $KS]);
+                for &k in $rest.iter().rev() {
+                    let kv = $b::splat(k);
+                    for e in 0..$KS {
+                        if $D {
+                            dv[e] = $crate::poly::poly!(@madd $fam [$b] dv[e], xv[e], pv[e]);
+                        }
+                        pv[e] = $crate::poly::poly!(@madd $fam [$b] pv[e], xv[e], kv);
+                    }
+                }
+                for e in 0..$KS {
+                    *pc[e * L..].first_chunk_mut::<L>().unwrap() = $b::store(pv[e]);
+                }
+                if $D {
+                    let dc = &mut ds[j];
+                    for e in 0..$KS {
+                        *dc[e * L..].first_chunk_mut::<L>().unwrap() = $b::store(dv[e]);
+                    }
+                }
+            }
+            $i += xs.len() * $KS;
+        }
+    }};
     ($($b:ident)::+ ; $fam:ident, $D:ident; $c:expr, $x:expr, $p:expr, $d:expr
      $(; tail = $io:path)?) => {{
         use $($b)::+ as b;
@@ -31,7 +71,28 @@ macro_rules! poly_slices {
         const K: usize = $crate::calculus::slices::poly_k(core::mem::size_of::<b::V>());
         let (c, x, p, d) = ($c, $x, $p, $d);
         let mut i = 0;
-        if let Some((&top, rest)) = c.split_last() {
+        if L == 1 {
+            // A scalar binding: its own block size (see `poly_k_scalar`),
+            // then blocks of 8 and 4 (if smaller), then one at a time below.
+            const FUSED: bool = $crate::calculus::slices::poly_slices!(@fused $fam);
+            const KP: usize = $crate::calculus::slices::poly_k_scalar(core::mem::size_of::<b::V>(), false, FUSED);
+            const KD: usize = $crate::calculus::slices::poly_k_scalar(core::mem::size_of::<b::V>(), true, FUSED);
+            const K8: usize = 8;
+            const K4: usize = 4;
+            if let Some((&top, rest)) = c.split_last() {
+                if $D {
+                    $crate::calculus::slices::poly_slices!(@scalar b, $fam, $D, KD; top, rest, i, x, p, d);
+                } else {
+                    $crate::calculus::slices::poly_slices!(@scalar b, $fam, $D, KP; top, rest, i, x, p, d);
+                }
+                if K8 < (if $D { KD } else { KP }) {
+                    $crate::calculus::slices::poly_slices!(@scalar b, $fam, $D, K8; top, rest, i, x, p, d);
+                }
+                if K4 < (if $D { KD } else { KP }) {
+                    $crate::calculus::slices::poly_slices!(@scalar b, $fam, $D, K4; top, rest, i, x, p, d);
+                }
+            }
+        } else if let Some((&top, rest)) = c.split_last() {
             let zero = b::splat(Default::default());
             while x.len() - i >= K * L {
                 let mut xv = [zero; K];
@@ -81,7 +142,8 @@ pub(crate) use poly_slices;
 /// product or sum in it fell below `MIN_POSITIVE` (zero included: a flushed
 /// value reads as zero). The binding adds a tracker: `track_init(x)`,
 /// `track(lo, v)` (folds `|v|` in) and `flagged(lo)` (some value was below
-/// `MIN_POSITIVE`).
+/// `MIN_POSITIVE`; a tracker that a NaN can reset, like a lane-wise `min`,
+/// must also flag the NaN, or a flushed value before it goes unseen).
 /// One vector at a time; the tail is padded with ones (never flagged).
 #[cfg_attr(
     not(any(
@@ -166,6 +228,54 @@ macro_rules! poly_slices_ftz {
     allow(unused_imports, reason = "only the arches with flushing f32 vectors")
 )]
 pub(crate) use poly_slices_ftz;
+
+/// Whether the target has 128-bit vectors that LLVM can put a scalar loop's
+/// independent lanes in (SSE2, Neon, `simd128`, AltiVec, LSX, RVV): the
+/// scalar kernels pick their block shapes by it.
+pub(crate) const AUTO_VECTORS: bool = cfg!(any(
+    target_arch = "x86_64",
+    all(target_arch = "x86", target_feature = "sse2"),
+    target_arch = "aarch64",
+    all(target_arch = "arm", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    all(
+        any(target_arch = "powerpc", target_arch = "powerpc64"),
+        target_feature = "altivec"
+    ),
+    all(target_arch = "loongarch64", target_feature = "lsx"),
+    all(
+        any(target_arch = "riscv32", target_arch = "riscv64"),
+        target_feature = "v"
+    ),
+));
+
+/// Elements per step of [`poly_slices!`]'s main loop on a scalar binding,
+/// for `elem_bytes`-byte elements, with the derivative or not (measured on
+/// Zen 5, natively and under wasmtime). With [`AUTO_VECTORS`] LLVM
+/// vectorizes the block: 12 vectors' worth of independent chains as in
+/// [`poly_k`] (6 under wasm, whose JIT spills sooner), 4 with the
+/// derivative (two chains each). Without vectors (ARMv7 without Neon, wasm
+/// without `simd128`, ..) 8 scalar chains (4 with the derivative) cover the
+/// latency, and larger blocks only spill. `fused` (scalar bindings have
+/// the software `fma`) keeps 12. What the blocks leave (up to 47 elements,
+/// which one at a time would cost more than the rest of a short slice)
+/// goes in blocks of 8 and 4 first.
+pub(crate) const fn poly_k_scalar(elem_bytes: usize, deriv: bool, fused: bool) -> usize {
+    const PLAIN: usize = if cfg!(target_arch = "wasm32") { 6 } else { 12 };
+    if fused {
+        // The software `fma` branches, so nothing vectorizes: 12 chains,
+        // as `poly_k` gives a one-lane binding (fewer measured slower).
+        return 12;
+    }
+    let k = match (AUTO_VECTORS, deriv) {
+        (true, false) => PLAIN * 16 / elem_bytes,
+        (true, true) => 4 * 16 / elem_bytes,
+        (false, false) => 8,
+        (false, true) => 4,
+    };
+    // Only one-lane bindings use this; a wide one must still compile.
+    if k == 0 { 1 } else { k }
+}
 
 /// Vectors per step of [`poly_slices!`]'s main loop for a vector of
 /// `vector_bytes` bytes (measured on Zen 5; 16 registers below AVX-512):

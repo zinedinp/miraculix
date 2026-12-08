@@ -42,22 +42,43 @@ macro_rules! simd_binop {
 		/// Caller proved the feature via the token.
 		#[target_feature(enable = $tf)]
 		unsafe fn $slice_fn(a: &[$Elem], b: &[$Elem], out: &mut [$Elem]) {
-			let a_chunks = a.chunks_exact($width);
-			let b_chunks = b.chunks_exact($width);
-			let a_rem = a_chunks.remainder();
-			let b_rem = b_chunks.remainder();
-			let mut out_chunks = out.chunks_exact_mut($width);
-
-			for ((ac, bc), oc) in a_chunks.zip(b_chunks).zip(out_chunks.by_ref()) {
+			// Integer vectors (`__m128i`/`__m256i`/`__m512i`): the remainder
+			// is one more vector ending at the slice end (it recomputes some
+			// outputs with the same values; `out` cannot alias the inputs and
+			// the ops are pure). Float vectors (`ps`/`pd`/`ph`, `f16` as
+			// `u16` included) keep the scalar remainder: their vector
+			// `min`/`max` differ from Rust's on NaN, so they must not take
+			// over tail elements.
+			const FLOAT: bool = !matches!(stringify!($Vec).as_bytes(), [.., b'i']);
+			// One index over three equal-length slices: a 3-way chunk zip
+			// kept two counters and two exit tests in the hot loop.
+			let n = a.len().min(b.len()).min(out.len());
+			let (a, b, out) = (&a[..n], &b[..n], &mut out[..n]);
+			let mut i = 0;
+			while i + $width <= n {
+				// SAFETY: `i + $width <= n` for all three slices.
 				unsafe {
-					let va: $Vec = $loadu(ac.as_ptr().cast());
-					let vb: $Vec = $loadu(bc.as_ptr().cast());
-					let vr = $intrinsic(va, vb);
-					$storeu(oc.as_mut_ptr().cast(), vr);
+					let va: $Vec = $loadu(a.as_ptr().add(i).cast());
+					let vb: $Vec = $loadu(b.as_ptr().add(i).cast());
+					$storeu(out.as_mut_ptr().add(i).cast(), $intrinsic(va, vb));
 				}
+				i += $width;
+			}
+			if i == n {
+				return;
+			}
+			if !FLOAT && n >= $width {
+				let j = n - $width;
+				// SAFETY: `j + $width == n` for all three slices.
+				unsafe {
+					let va: $Vec = $loadu(a.as_ptr().add(j).cast());
+					let vb: $Vec = $loadu(b.as_ptr().add(j).cast());
+					$storeu(out.as_mut_ptr().add(j).cast(), $intrinsic(va, vb));
+				}
+				return;
 			}
 			let op: fn($Elem, $Elem) -> $Elem = $scalar;
-			for ((&x, &y), o) in a_rem.iter().zip(b_rem).zip(out_chunks.into_remainder()) {
+			for ((&x, &y), o) in a[i..].iter().zip(&b[i..]).zip(&mut out[i..]) {
 				*o = op(x, y);
 			}
 		}

@@ -5,8 +5,8 @@
 //! AVX-512 where [`super::vector_width`] keeps it at 256 bit), picks the
 //! best path, and falls back to scalar when needed. Where 512 bit is capped
 //! but the CPU has AVX-512VL ([`super::avx512_at_256`]), the ops with a
-//! better VL form (64-bit `min`/`max`/`abs`/`mullo`/`srav`, unsigned 64-bit
-//! compares, `popcnt_*`, the `wider-bus-lift` ops) run it on `ymm`
+//! better VL form (64-bit `min`/`max`/`abs`/`mullo`/`srav`/`clamp`, unsigned
+//! 64-bit compares, `popcnt_*`, the `wider-bus-lift` ops) run it on `ymm`
 //! registers before falling to AVX2. Lower SSE/scalar rungs live in
 //! private `auto_down`. Also reachable as [`super::auto`] (alias).
 //!
@@ -186,8 +186,9 @@ macro_rules! auto_f32f64_up {
     };
 }
 
-/// Narrow ints (i8/u8/i16/u16): `Avx512Bw` -> `Avx2`, no lift wired for this
-/// family yet (tracked follow-up).
+/// Narrow ints (i8/u8/i16/u16): `Avx512Bw` -> `Avx2`. No AVX-512-at-256-bit
+/// rung: AVX2 has these ops natively (BW + VL would only add a masked tail;
+/// see `doc/platforms/avx512.md`).
 /// Shared by both the `baseline` and `probed` bottom families in `auto_down.rs`.
 macro_rules! auto_binop_up_bw {
     ($fn_name:ident, $slice_method:ident, $Elem:ty, $doc:literal) => {
@@ -1620,8 +1621,8 @@ pub fn abs_i16(a: &[i16], out: &mut [i16]) {
     super::auto_down::abs_i16(features, a, out)
 }
 
-/// `out[i] = a[i].wrapping_mul(b[i])`: AVX2 -> SSE2, both composed (zero-extend,
-/// `pmullw`/`vpmullw`, `packuswb`/`vpackuswb`; no native 8-bit SIMD multiply
+/// `out[i] = a[i].wrapping_mul(b[i])`: AVX-512BW -> AVX2 -> SSE2, all composed
+/// (16-bit multiplies of the even and odd bytes; no native 8-bit SIMD multiply
 /// exists on x86).
 ///
 /// # Panics
@@ -1631,6 +1632,9 @@ pub fn mul_i8(a: &[i8], b: &[i8], out: &mut [i8]) {
     let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.mul_i8_slice(a, b, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.mul_i8_slice(a, b, out);
     }
@@ -1646,14 +1650,17 @@ pub fn mul_u8(a: &[u8], b: &[u8], out: &mut [u8]) {
     let features = super::dispatch_features();
     assert_eq!(a.len(), b.len());
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.mul_u8_slice(a, b, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.mul_u8_slice(a, b, out);
     }
     super::auto_down::mul_u8(features, a, b, out)
 }
 
-/// `out[i] = a[i].wrapping_shl(IMM)`: AVX2 -> SSE2, both composed (widen to
-/// 16-bit lanes + a byte-repeated mask; no native byte-granularity shift
+/// `out[i] = a[i].wrapping_shl(IMM)`: AVX-512BW -> AVX2 -> SSE2, all composed
+/// (16-bit shift + a byte-repeated mask; no native byte-granularity shift
 /// exists on x86).
 ///
 /// # Panics
@@ -1662,6 +1669,9 @@ pub fn mul_u8(a: &[u8], b: &[u8], out: &mut [u8]) {
 pub fn shl_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
     let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.shl_i8_slice::<IMM>(a, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.shl_i8_slice::<IMM>(a, out);
     }
@@ -1676,6 +1686,9 @@ pub fn shl_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
 pub fn shl_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
     let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.shl_u8_slice::<IMM>(a, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.shl_u8_slice::<IMM>(a, out);
     }
@@ -1684,7 +1697,7 @@ pub fn shl_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
 
 /// `out[i] = ((a[i] as u8) >> IMM) as i8`: a **logical** shift (zeros shift in,
 /// the sign is not kept), like `shr_*` on every type. For Rust's arithmetic
-/// `i8 >>` use [`sra_i8`]. AVX2 -> SSE2, both composed.
+/// `i8 >>` use [`sra_i8`]. AVX-512BW -> AVX2 -> SSE2, all composed.
 ///
 /// # Panics
 /// `out.len() != a.len()`.
@@ -1692,6 +1705,9 @@ pub fn shl_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
 pub fn shr_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
     let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.shr_i8_slice::<IMM>(a, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.shr_i8_slice::<IMM>(a, out);
     }
@@ -1706,15 +1722,17 @@ pub fn shr_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
 pub fn shr_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
     let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.shr_u8_slice::<IMM>(a, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.shr_u8_slice::<IMM>(a, out);
     }
     super::auto_down::shr_u8::<IMM>(features, a, out)
 }
 
-/// `out[i] = a[i].wrapping_shr(IMM)` (arithmetic): AVX2 -> SSE2, both composed
-/// (per-byte sign extension + `psraw`/`vpsraw` + `packsswb`/`vpacksswb`). No
-/// AVX-512 rung.
+/// `out[i] = a[i].wrapping_shr(IMM)` (arithmetic): AVX-512BW -> AVX2 -> SSE2,
+/// all composed (per-byte sign extension + `psraw`/`vpsraw` + `packsswb`/`vpacksswb`).
 ///
 /// # Panics
 /// `out.len() != a.len()`.
@@ -1722,6 +1740,9 @@ pub fn shr_u8<const IMM: u32>(a: &[u8], out: &mut [u8]) {
 pub fn sra_i8<const IMM: u32>(a: &[i8], out: &mut [i8]) {
     let features = super::dispatch_features();
     assert_eq!(out.len(), a.len());
+    if let Some(t) = Avx512Bw::from_features(features) {
+        return t.sra_i8_slice::<IMM>(a, out);
+    }
     if let Some(t) = Avx2::from_features(features) {
         return t.sra_i8_slice::<IMM>(a, out);
     }
@@ -2742,9 +2763,9 @@ fn p4dpwssd_scalar(
     }
 }
 
-// clamp(x, lo, hi) = min(max(x, lo), hi): pure composition, no tier check of
-// its own: just calls `max_*` above, kept here (not `auto_down.rs`, which is
-// a private module) since these are public API.
+// clamp(x, lo, hi) = min(max(x, lo), hi). The float ones compose `max_*`
+// with a `min` loop (Rust `min`, which LLVM vectorizes); the integer ones
+// have one-pass kernels per tier.
 
 /// `out[i] = min(max(a[i], lo[i]), hi[i])`. Composes [`max_f32`] then in-place min with `hi`.
 ///
@@ -2776,65 +2797,59 @@ pub fn clamp_f64(a: &[f64], lo: &[f64], hi: &[f64], out: &mut [f64]) {
     }
 }
 
-/// `out[i] = min(max(a[i], lo[i]), hi[i])`. Composes [`max_i32`] then in-place min with `hi`.
-///
-/// # Panics
-/// Length mismatch among `a`, `lo`, `hi`, `out`.
-#[inline]
-pub fn clamp_i32(a: &[i32], lo: &[i32], hi: &[i32], out: &mut [i32]) {
-    assert_eq!(a.len(), lo.len());
-    assert_eq!(a.len(), hi.len());
-    assert_eq!(out.len(), a.len());
-    max_i32(a, lo, out);
-    for (o, &h) in out.iter_mut().zip(hi) {
-        *o = (*o).min(h);
-    }
+/// Integer `clamp`: one pass on AVX-512F (`zmm`), on AVX-512VL at 256 bit
+/// where 512 bit is capped (64-bit lanes only: `vpmax*q`/`vpmin*q`; the
+/// 32-bit ones are the AVX2 instructions anyway), on AVX2 (masked tail);
+/// below that `$max` then a scalar `min`.
+macro_rules! auto_clamp_int {
+    ($fn_name:ident, $slice:ident, $max:ident, $Elem:ty, $ymm:tt, $avx2:literal) => {
+        #[doc = concat!("`out[i] = min(max(a[i], lo[i]), hi[i])`: one pass on AVX-512F, ", $avx2,
+            ". Below AVX2: [`", stringify!($max), "`] then a scalar `min`.")]
+        ///
+        /// # Panics
+        /// Length mismatch among `a`, `lo`, `hi`, `out`.
+        #[inline]
+        pub fn $fn_name(a: &[$Elem], lo: &[$Elem], hi: &[$Elem], out: &mut [$Elem]) {
+            assert_eq!(a.len(), lo.len());
+            assert_eq!(a.len(), hi.len());
+            assert_eq!(out.len(), a.len());
+            let features = super::dispatch_features();
+            if let Some(t) = Avx512f::from_features(features) {
+                return t.$slice(a, lo, hi, out);
+            }
+            auto_clamp_int!(@ymm $ymm, $fn_name(a, lo, hi, out));
+            if let Some(t) = Avx2::from_features(features) {
+                return t.$slice(a, lo, hi, out);
+            }
+            $max(a, lo, out);
+            for (o, &h) in out.iter_mut().zip(hi) {
+                *o = (*o).min(h);
+            }
+        }
+    };
+    (@ymm ymm, $f:ident($($arg:expr),*)) => {
+        ymm_rung!(Avx512FVl, $f($($arg),*));
+    };
+    (@ymm -, $f:ident($($arg:expr),*)) => {};
 }
-
-/// `out[i] = min(max(a[i], lo[i]), hi[i])`. Composes [`max_u32`] then in-place min with `hi`.
-///
-/// # Panics
-/// Length mismatch among `a`, `lo`, `hi`, `out`.
-#[inline]
-pub fn clamp_u32(a: &[u32], lo: &[u32], hi: &[u32], out: &mut [u32]) {
-    assert_eq!(a.len(), lo.len());
-    assert_eq!(a.len(), hi.len());
-    assert_eq!(out.len(), a.len());
-    max_u32(a, lo, out);
-    for (o, &h) in out.iter_mut().zip(hi) {
-        *o = (*o).min(h);
-    }
-}
-
-/// `out[i] = min(max(a[i], lo[i]), hi[i])`. Composes [`max_i64`] then in-place min with `hi`.
-///
-/// # Panics
-/// Length mismatch among `a`, `lo`, `hi`, `out`.
-#[inline]
-pub fn clamp_i64(a: &[i64], lo: &[i64], hi: &[i64], out: &mut [i64]) {
-    assert_eq!(a.len(), lo.len());
-    assert_eq!(a.len(), hi.len());
-    assert_eq!(out.len(), a.len());
-    max_i64(a, lo, out);
-    for (o, &h) in out.iter_mut().zip(hi) {
-        *o = (*o).min(h);
-    }
-}
-
-/// `out[i] = min(max(a[i], lo[i]), hi[i])`. Composes [`max_u64`] then in-place min with `hi`.
-///
-/// # Panics
-/// Length mismatch among `a`, `lo`, `hi`, `out`.
-#[inline]
-pub fn clamp_u64(a: &[u64], lo: &[u64], hi: &[u64], out: &mut [u64]) {
-    assert_eq!(a.len(), lo.len());
-    assert_eq!(a.len(), hi.len());
-    assert_eq!(out.len(), a.len());
-    max_u64(a, lo, out);
-    for (o, &h) in out.iter_mut().zip(hi) {
-        *o = (*o).min(h);
-    }
-}
+auto_clamp_int!(clamp_i32, clamp_i32_slice, max_i32, i32, -, "AVX2 (`vpmaxsd` + `vpminsd`)");
+auto_clamp_int!(clamp_u32, clamp_u32_slice, max_u32, u32, -, "AVX2 (`vpmaxud` + `vpminud`)");
+auto_clamp_int!(
+    clamp_i64,
+    clamp_i64_slice,
+    max_i64,
+    i64,
+    ymm,
+    "AVX-512VL at 256 bit where 512 bit is capped, AVX2 (`vpcmpgtq` + blends)"
+);
+auto_clamp_int!(
+    clamp_u64,
+    clamp_u64_slice,
+    max_u64,
+    u64,
+    ymm,
+    "AVX-512VL at 256 bit where 512 bit is capped, AVX2 (`vpcmpgtq` + blends on flipped sign bits)"
+);
 
 #[cfg(test)]
 #[path = "test/auto_up.rs"]

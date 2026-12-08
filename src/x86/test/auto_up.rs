@@ -1594,3 +1594,399 @@ fn p4_multiply_add_below_avx512_matches_scalar() {
         }
     }
 }
+
+/// Random values with the extremes and small numbers mixed in, so `lo > hi`,
+/// `lo == hi`, equal lanes and the sign boundary all occur.
+fn mixed_u64(n: usize, seed: u64) -> Vec<u64> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let special = [0, 1, u64::MAX, 1 << 63, (1 << 63) - 1, 2, u64::MAX - 1];
+    (0..n)
+        .map(|i| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            match i % 4 {
+                0 => special[(x % special.len() as u64) as usize],
+                1 => x % 7,
+                2 => (x % 7).wrapping_neg(),
+                _ => x,
+            }
+        })
+        .collect()
+}
+
+/// Every integer `clamp` kernel (AVX2, AVX-512 at 256 bit, `zmm`, and the
+/// `auto_up` entry) against `x.max(lo).min(hi)`, at every length up to a
+/// few vectors, with the neighbours of the output slice left untouched.
+#[test]
+fn clamp_ints_match_the_scalar_definition_on_every_tier() {
+    macro_rules! check {
+        ($T:ty, $conv:expr, $auto:ident, $slice:ident, $ymm:expr) => {{
+            let conv: fn(u64) -> $T = $conv;
+            let avx2 = super::Avx2::detect();
+            let zmm = super::Avx512f::detect();
+            for n in 0..=70usize {
+                let a: Vec<$T> = mixed_u64(n, n as u64 + 1).into_iter().map(conv).collect();
+                let lo: Vec<$T> = mixed_u64(n, n as u64 + 50).into_iter().map(conv).collect();
+                let hi: Vec<$T> = mixed_u64(n, n as u64 + 99).into_iter().map(conv).collect();
+                let want: Vec<$T> = (0..n).map(|i| a[i].max(lo[i]).min(hi[i])).collect();
+                let (a, lo, hi) = (&a[..], &lo[..], &hi[..]);
+                let mut runs: Vec<(&str, Box<dyn Fn(&mut [$T])>)> =
+                    vec![("auto_up", Box::new(move |o: &mut [$T]| $auto(a, lo, hi, o)))];
+                if let Some(t) = avx2 {
+                    runs.push(("avx2", Box::new(move |o: &mut [$T]| t.$slice(a, lo, hi, o))));
+                }
+                if let Some(t) = zmm {
+                    runs.push(("zmm", Box::new(move |o: &mut [$T]| t.$slice(a, lo, hi, o))));
+                }
+                let ymm: Option<fn(&[$T], &[$T], &[$T], &mut [$T])> = $ymm;
+                if let Some(f) = ymm {
+                    runs.push(("ymm", Box::new(move |o: &mut [$T]| f(a, lo, hi, o))));
+                }
+                for (name, run) in &runs {
+                    let mut buf: Vec<$T> = vec![conv(0xAA); n + 8];
+                    run(&mut buf[4..4 + n]);
+                    assert_eq!(
+                        &buf[4..4 + n],
+                        &want[..],
+                        "{} {name} n={n}",
+                        stringify!($auto)
+                    );
+                    assert!(
+                        buf[..4]
+                            .iter()
+                            .chain(&buf[4 + n..])
+                            .all(|&v| v == conv(0xAA)),
+                        "{} {name} n={n}: wrote outside out",
+                        stringify!($auto)
+                    );
+                }
+            }
+        }};
+    }
+    type Clamp<T> = fn(&[T], &[T], &[T], &mut [T]);
+    let vl = crate::x86::ops::avx512::avx512vl::Avx512FVl::detect();
+    let ymm_i64: Option<Clamp<i64>> = vl.map(|_| {
+        (|a: &[i64], l: &[i64], h: &[i64], o: &mut [i64]| {
+            crate::x86::auto_ymm::clamp_i64(
+                crate::x86::ops::avx512::avx512vl::Avx512FVl::detect().unwrap(),
+                a,
+                l,
+                h,
+                o,
+            )
+        }) as Clamp<i64>
+    });
+    let ymm_u64: Option<Clamp<u64>> = vl.map(|_| {
+        (|a: &[u64], l: &[u64], h: &[u64], o: &mut [u64]| {
+            crate::x86::auto_ymm::clamp_u64(
+                crate::x86::ops::avx512::avx512vl::Avx512FVl::detect().unwrap(),
+                a,
+                l,
+                h,
+                o,
+            )
+        }) as Clamp<u64>
+    });
+    check!(
+        i64,
+        |v| v.cast_signed(),
+        clamp_i64,
+        clamp_i64_slice,
+        ymm_i64
+    );
+    check!(u64, |v| v, clamp_u64, clamp_u64_slice, ymm_u64);
+    check!(i32, |v| v as i32, clamp_i32, clamp_i32_slice, None);
+    check!(u32, |v| v as u32, clamp_u32, clamp_u32_slice, None);
+}
+
+/// The narrow compares and selects on AVX2 and AVX-512BW (whole-slice
+/// kernels: overlapping or masked tail) against the scalar definitions.
+#[test]
+fn narrow_compares_and_selects_match_the_scalar_definitions() {
+    macro_rules! check {
+        ($T:ty, $conv:expr, $tok:expr, $tier:literal; $($op:ident: |$x:ident, $y:ident| $def:expr),+) => {{
+            let conv: fn(u64) -> $T = $conv;
+            if let Some(t) = $tok {
+                for n in 0..=150usize {
+                    let a: Vec<$T> = mixed_u64(n, n as u64 + 3).into_iter().map(conv).collect();
+                    let b: Vec<$T> = mixed_u64(n, n as u64 + 4).into_iter().map(conv).collect();
+                    $(
+                        let mut buf: Vec<$T> = vec![conv(0x55); n + 8];
+                        t.$op(&a, &b, &mut buf[4..4 + n]);
+                        for i in 0..n {
+                            let ($x, $y) = (a[i], b[i]);
+                            let want: $T = if $def { !0 } else { 0 };
+                            assert_eq!(buf[4 + i], want, "{} {} n={n} i={i}", $tier, stringify!($op));
+                        }
+                        assert!(buf[..4].iter().chain(&buf[4 + n..]).all(|&v| v == conv(0x55)),
+                            "{} {} n={n}: wrote outside out", $tier, stringify!($op));
+                    )+
+                }
+            }
+        }};
+    }
+    let avx2 = super::Avx2::detect();
+    let bw = super::Avx512Bw::detect();
+    check!(u8, |v| v as u8, avx2, "avx2"; cmpgt_u8_slice: |x, y| x > y, cmplt_u8_slice: |x, y| x < y,
+        cmple_u8_slice: |x, y| x <= y, cmpge_u8_slice: |x, y| x >= y);
+    check!(u16, |v| v as u16, avx2, "avx2"; cmpgt_u16_slice: |x, y| x > y, cmplt_u16_slice: |x, y| x < y,
+        cmple_u16_slice: |x, y| x <= y, cmpge_u16_slice: |x, y| x >= y);
+    check!(i8, |v| v as i8, avx2, "avx2"; cmple_i8_slice: |x, y| x <= y, cmpge_i8_slice: |x, y| x >= y);
+    check!(i16, |v| v as i16, avx2, "avx2"; cmple_i16_slice: |x, y| x <= y, cmpge_i16_slice: |x, y| x >= y);
+    check!(u8, |v| v as u8, bw, "avx512bw"; cmpeq_u8_slice: |x, y| x == y, cmpgt_u8_slice: |x, y| x > y,
+        cmplt_u8_slice: |x, y| x < y, cmple_u8_slice: |x, y| x <= y, cmpge_u8_slice: |x, y| x >= y);
+    check!(i8, |v| v as i8, bw, "avx512bw"; cmpeq_i8_slice: |x, y| x == y, cmpgt_i8_slice: |x, y| x > y,
+        cmplt_i8_slice: |x, y| x < y, cmple_i8_slice: |x, y| x <= y, cmpge_i8_slice: |x, y| x >= y);
+    check!(u16, |v| v as u16, bw, "avx512bw"; cmpeq_u16_slice: |x, y| x == y, cmpgt_u16_slice: |x, y| x > y,
+        cmplt_u16_slice: |x, y| x < y, cmple_u16_slice: |x, y| x <= y, cmpge_u16_slice: |x, y| x >= y);
+    check!(i16, |v| v as i16, bw, "avx512bw"; cmpeq_i16_slice: |x, y| x == y, cmpgt_i16_slice: |x, y| x > y,
+        cmplt_i16_slice: |x, y| x < y, cmple_i16_slice: |x, y| x <= y, cmpge_i16_slice: |x, y| x >= y);
+    macro_rules! select {
+        ($T:ty, $conv:expr, $f:ident) => {
+            let conv: fn(u64) -> $T = $conv;
+            if let Some(t) = bw {
+                for n in 0..=150usize {
+                    let a: Vec<$T> = mixed_u64(n, n as u64 + 3).into_iter().map(conv).collect();
+                    let b: Vec<$T> = mixed_u64(n, n as u64 + 4).into_iter().map(conv).collect();
+                    let m: Vec<$T> = mixed_u64(n, n as u64 + 5).into_iter().map(conv).collect();
+                    let mut buf: Vec<$T> = vec![conv(0x55); n + 8];
+                    t.$f(&a, &b, &m, &mut buf[4..4 + n]);
+                    for i in 0..n {
+                        let want = if m[i] != 0 { b[i] } else { a[i] };
+                        assert_eq!(buf[4 + i], want, "{} n={n} i={i}", stringify!($f));
+                    }
+                    assert!(
+                        buf[..4]
+                            .iter()
+                            .chain(&buf[4 + n..])
+                            .all(|&v| v == conv(0x55))
+                    );
+                }
+            }
+        };
+    }
+    select!(u8, |v| v as u8, select_u8_slice);
+    select!(i8, |v| v as i8, select_i8_slice);
+    select!(u16, |v| v as u16, select_u16_slice);
+    select!(i16, |v| v as i16, select_i16_slice);
+}
+
+/// The AVX2 byte shifts (whole-slice kernel, overlapping tail) against the
+/// scalar `wrapping_shl` / `wrapping_shr`, for counts past 7 too.
+#[test]
+fn byte_shifts_match_the_scalar_definitions() {
+    macro_rules! imm {
+        ($t:ident; $($k:literal)+) => {$(
+            for n in 0..=150usize {
+                let a: Vec<u8> = mixed_u64(n, n as u64 + 8).into_iter().map(|v| v as u8).collect();
+                let ai: Vec<i8> = a.iter().map(|&v| v.cast_signed()).collect();
+                let (mut o, mut oi) = (vec![0u8; n], vec![0i8; n]);
+                $t.shl_u8_slice::<$k>(&a, &mut o);
+                assert!((0..n).all(|i| o[i] == a[i].wrapping_shl($k)), "shl_u8 {} n={n}", $k);
+                $t.shr_u8_slice::<$k>(&a, &mut o);
+                assert!((0..n).all(|i| o[i] == a[i].wrapping_shr($k)), "shr_u8 {} n={n}", $k);
+                $t.shl_i8_slice::<$k>(&ai, &mut oi);
+                assert!((0..n).all(|i| oi[i] == ai[i].wrapping_shl($k)), "shl_i8 {} n={n}", $k);
+                $t.shr_i8_slice::<$k>(&ai, &mut oi);
+                assert!((0..n).all(|i| oi[i] == a[i].wrapping_shr($k).cast_signed()), "shr_i8 {} n={n}", $k);
+                $t.sra_i8_slice::<$k>(&ai, &mut oi);
+                assert!((0..n).all(|i| oi[i] == ai[i].wrapping_shr($k)), "sra_i8 {} n={n}", $k);
+            }
+        )+};
+    }
+    if let Some(t) = super::Avx2::detect() {
+        imm!(t; 0 1 3 7 8 9);
+    }
+    if let Some(t) = super::Avx512Bw::detect() {
+        imm!(t; 0 1 3 7 8 9);
+    }
+}
+
+/// The AVX-512BW byte multiply (and the `auto_up` entry) against `wrapping_mul`.
+#[test]
+fn byte_multiplies_match_wrapping_mul() {
+    let bw = super::Avx512Bw::detect();
+    for n in 0..=150usize {
+        let a: Vec<u8> = mixed_u64(n, n as u64 + 11)
+            .into_iter()
+            .map(|v| v as u8)
+            .collect();
+        let b: Vec<u8> = mixed_u64(n, n as u64 + 12)
+            .into_iter()
+            .map(|v| (v >> 3) as u8)
+            .collect();
+        let (ai, bi): (Vec<i8>, Vec<i8>) = (
+            a.iter().map(|&v| v.cast_signed()).collect(),
+            b.iter().map(|&v| v.cast_signed()).collect(),
+        );
+        let (mut o, mut oi) = (vec![0u8; n + 1], vec![0i8; n]);
+        mul_u8(&a, &b, &mut o[..n]);
+        mul_i8(&ai, &bi, &mut oi);
+        assert!(
+            (0..n).all(|i| o[i] == a[i].wrapping_mul(b[i])),
+            "auto mul_u8 n={n}"
+        );
+        assert!(
+            (0..n).all(|i| oi[i] == ai[i].wrapping_mul(bi[i])),
+            "auto mul_i8 n={n}"
+        );
+        if let Some(t) = bw {
+            o[n] = 0x5A;
+            t.mul_u8_slice(&a, &b, &mut o[..n]);
+            t.mul_i8_slice(&ai, &bi, &mut oi);
+            assert!(
+                (0..n).all(|i| o[i] == a[i].wrapping_mul(b[i])),
+                "bw mul_u8 n={n}"
+            );
+            assert!(
+                (0..n).all(|i| oi[i] == ai[i].wrapping_mul(bi[i])),
+                "bw mul_i8 n={n}"
+            );
+            assert_eq!(o[n], 0x5A, "bw mul_u8 n={n}: wrote past out");
+        }
+    }
+}
+
+/// The AVX2 32/64-bit whole-slice kernels (`vpmaskmov` tail) against the
+/// scalar definitions, with the extremes and the sign boundary mixed in.
+#[test]
+fn avx2_wide_kernels_match_the_scalar_definitions() {
+    let Some(t) = super::Avx2::detect() else {
+        return;
+    };
+    macro_rules! check {
+        ($T:ty, $conv:expr; $($op:ident: |$x:ident, $y:ident| $def:expr),+) => {{
+            let conv: fn(u64) -> $T = $conv;
+            for n in 0..=40usize {
+                let a: Vec<$T> = mixed_u64(n, n as u64 + 21).into_iter().map(conv).collect();
+                let b: Vec<$T> = mixed_u64(n, n as u64 + 22).into_iter().map(conv).collect();
+                $(
+                    let mut buf: Vec<$T> = vec![conv(0x77); n + 8];
+                    t.$op(&a, &b, &mut buf[4..4 + n]);
+                    for i in 0..n {
+                        let ($x, $y) = (a[i], b[i]);
+                        let want: $T = $def;
+                        assert_eq!(buf[4 + i], want, "{} n={n} i={i} a={} b={}", stringify!($op), a[i], b[i]);
+                    }
+                    assert!(buf[..4].iter().chain(&buf[4 + n..]).all(|&v| v == conv(0x77)),
+                        "{} n={n}: wrote outside out", stringify!($op));
+                )+
+            }
+        }};
+    }
+    let mask64 = |b: bool| if b { u64::MAX } else { 0 };
+    let mask32 = |b: bool| if b { u32::MAX } else { 0 };
+    check!(u64, |v| v;
+        cmpgt_u64_slice: |x, y| mask64(x > y), cmplt_u64_slice: |x, y| mask64(x < y),
+        cmple_u64_slice: |x, y| mask64(x <= y), cmpge_u64_slice: |x, y| mask64(x >= y),
+        min_u64_slice: |x, y| x.min(y), max_u64_slice: |x, y| x.max(y),
+        mullo_u64_slice: |x, y| x.wrapping_mul(y));
+    check!(i64, |v| v.cast_signed();
+        cmplt_i64_slice: |x, y| mask64(x < y).cast_signed(), cmple_i64_slice: |x, y| mask64(x <= y).cast_signed(),
+        cmpge_i64_slice: |x, y| mask64(x >= y).cast_signed(),
+        min_i64_slice: |x, y| x.min(y), max_i64_slice: |x, y| x.max(y),
+        mullo_i64_slice: |x, y| x.wrapping_mul(y));
+    check!(u32, |v| v as u32;
+        cmpgt_u32_slice: |x, y| mask32(x > y), cmplt_u32_slice: |x, y| mask32(x < y),
+        cmple_u32_slice: |x, y| mask32(x <= y), cmpge_u32_slice: |x, y| mask32(x >= y));
+    check!(i32, |v| v as i32;
+        cmplt_i32_slice: |x, y| mask32(x < y).cast_signed(), cmple_i32_slice: |x, y| mask32(x <= y).cast_signed(),
+        cmpge_i32_slice: |x, y| mask32(x >= y).cast_signed());
+    for n in 0..=40usize {
+        let a: Vec<i64> = mixed_u64(n, n as u64 + 23)
+            .into_iter()
+            .map(|v| v.cast_signed())
+            .collect();
+        let mut buf = vec![0x77i64; n + 8];
+        t.abs_i64_slice(&a, &mut buf[4..4 + n]);
+        assert!(
+            (0..n).all(|i| buf[4 + i] == a[i].wrapping_abs()),
+            "abs_i64 n={n}"
+        );
+        assert!(
+            buf[..4].iter().chain(&buf[4 + n..]).all(|&v| v == 0x77),
+            "abs_i64 n={n}"
+        );
+    }
+}
+
+/// ns/element of the AVX2 and AVX-512BW slice methods behind `auto_up` (the
+/// rungs a Zen 4/5 never reaches through `auto_up` itself): 1024 elements,
+/// and ns per call at 7 and 45 elements. `cargo test --release --
+/// --ignored --nocapture slice_method_throughput`.
+#[test]
+#[ignore = "timing, not a check"]
+fn slice_method_throughput() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    fn time(n: usize, reps: usize, f: &mut dyn FnMut()) -> f64 {
+        let mut best = f64::MAX;
+        for _ in 0..7 {
+            let t0 = Instant::now();
+            for _ in 0..reps {
+                f();
+            }
+            best = best.min(t0.elapsed().as_secs_f64() * 1e9 / (n * reps) as f64);
+        }
+        best
+    }
+    macro_rules! row {
+        ($tier:literal, $t:expr, $T:ty, $conv:expr, $($op:ident)+) => {{
+            let conv: fn(u64) -> $T = $conv;
+            let a: Vec<$T> = mixed_u64(1024, 1).into_iter().map(conv).collect();
+            let b: Vec<$T> = mixed_u64(1024, 2).into_iter().map(conv).collect();
+            let mut o: Vec<$T> = vec![conv(0); 1024];
+            $(
+                let long = time(1024, 20000, &mut || $t.$op(black_box(&a), &b, &mut o));
+                let s7 = time(1, 2_000_000, &mut || $t.$op(black_box(&a[..7]), &b[..7], &mut o[..7]));
+                let s45 = time(1, 2_000_000, &mut || $t.$op(black_box(&a[..45]), &b[..45], &mut o[..45]));
+                eprintln!("| {} {} | {long:.4} | {s7:.1} | {s45:.1} |", $tier, stringify!($op));
+            )+
+        }};
+    }
+    eprintln!("| op | ns/elem (1024) | ns/call len 7 | ns/call len 45 |\n|---|---|---|---|");
+    if let Some(t) = super::Avx2::detect() {
+        row!("avx2", t, u64, |v| v, cmpgt_u64_slice cmple_u64_slice min_u64_slice max_u64_slice mullo_u64_slice);
+        row!("avx2", t, i64, |v| v.cast_signed(), cmple_i64_slice min_i64_slice mullo_i64_slice);
+        row!("avx2", t, u32, |v| v as u32, cmpgt_u32_slice cmple_u32_slice cmpge_u32_slice);
+        row!("avx2", t, i32, |v| v as i32, cmple_i32_slice add_i32_slice);
+        row!("avx2", t, u8, |v| v as u8, add_u8_slice min_u8_slice cmpgt_u8_slice);
+        row!("avx2", t, u16, |v| v as u16, add_u16_slice cmpgt_u16_slice);
+        let a: Vec<i64> = mixed_u64(1024, 3)
+            .into_iter()
+            .map(|v| v.cast_signed())
+            .collect();
+        let mut o = vec![0i64; 1024];
+        let long = time(1024, 20000, &mut || t.abs_i64_slice(black_box(&a), &mut o));
+        eprintln!("| avx2 abs_i64_slice | {long:.4} | | |");
+        row!("avx2", t, u8, |v| v as u8, mul_u8_slice);
+        let a: Vec<u8> = mixed_u64(1024, 4).into_iter().map(|v| v as u8).collect();
+        let ai: Vec<i8> = a.iter().map(|&v| v.cast_signed()).collect();
+        let (mut o, mut oi) = (vec![0u8; 1024], vec![0i8; 1024]);
+        let shl = time(1024, 20000, &mut || {
+            t.shl_u8_slice::<3>(black_box(&a), &mut o)
+        });
+        let sra = time(1024, 20000, &mut || {
+            t.sra_i8_slice::<3>(black_box(&ai), &mut oi)
+        });
+        eprintln!("| avx2 shl_u8_slice::<3> | {shl:.4} | | |");
+        eprintln!("| avx2 sra_i8_slice::<3> | {sra:.4} | | |");
+    }
+    if let Some(t) = super::Avx512Bw::detect() {
+        row!("bw", t, u8, |v| v as u8, add_u8_slice mul_u8_slice cmpgt_u8_slice);
+        let a: Vec<u8> = mixed_u64(1024, 4).into_iter().map(|v| v as u8).collect();
+        let mut o = vec![0u8; 1024];
+        let shl = time(1024, 20000, &mut || {
+            t.shl_u8_slice::<3>(black_box(&a), &mut o)
+        });
+        let ai: Vec<i8> = a.iter().map(|&v| v.cast_signed()).collect();
+        let mut oi = vec![0i8; 1024];
+        let sra = time(1024, 20000, &mut || {
+            t.sra_i8_slice::<3>(black_box(&ai), &mut oi)
+        });
+        eprintln!(
+            "| bw shl_u8_slice::<3> | {shl:.4} | | |\n| bw sra_i8_slice::<3> | {sra:.4} | | |"
+        );
+    }
+}

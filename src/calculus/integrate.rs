@@ -243,7 +243,32 @@ pub(crate) fn simpson<T: Elem>(
 /// errors: `e[j] = (e[j] + e[j - s]) + err` in the tree, and
 /// `out = t + ((carry_e + e[j]) + err)` where `carry_s + v[j] = t + err`.
 macro_rules! cumulative_scan {
-    ($($b:ident)::+ ; $COMP:ident; $y:expr, $h:expr, $out:expr) => {{
+    // The partial last block, lane vector `k` (`m` elements, `0..=L`):
+    // zero-padded chunks, or the binding `$io`'s masked `load_part` /
+    // `store_part` (every `v[k]` assigned, nothing padded on the stack).
+    (@part $b:ident, ; $v:ident, $half:ident, $zero:ident; $y:expr, $j:expr, $m:expr, $k:expr) => {
+        if $m > 0 {
+            let lo = $b::load(&$crate::lanes::chunk::<_, L>($y, $j - 1, $m));
+            let hi = $b::load(&$crate::lanes::chunk::<_, L>($y, $j, $m));
+            $v[$k] = $b::mul($half, $b::add(lo, hi));
+        }
+    };
+    (@part $b:ident, $io:path; $v:ident, $half:ident, $zero:ident; $y:expr, $j:expr, $m:expr, $k:expr) => {{
+        use $io as io;
+        $v[$k] = if $m > 0 {
+            $b::mul($half, $b::add(io::load_part($y, $j - 1, $m), io::load_part($y, $j, $m)))
+        } else {
+            $zero
+        };
+    }};
+    (@put $b:ident, ; $out:expr, $j:expr, $m:expr, $r:expr) => {
+        $crate::lanes::put($out, $j, $m, $b::store($r))
+    };
+    (@put $b:ident, $io:path; $out:expr, $j:expr, $m:expr, $r:expr) => {{
+        use $io as io;
+        io::store_part($out, $j, $m, $r)
+    }};
+    ($($b:ident)::+ ; $COMP:ident; $y:expr, $h:expr, $out:expr $(; tail = $io:path)?) => {{
         use $($b)::+ as b;
         const L: usize = b::LANES;
         const K: usize = 16 / L;
@@ -269,12 +294,7 @@ macro_rules! cumulative_scan {
             } else {
                 for k in 0..K {
                     let m = n.saturating_sub(k * L).min(L);
-                    if m > 0 {
-                        let j = i + k * L;
-                        let lo = b::load(&$crate::lanes::chunk::<_, L>(y, j - 1, m));
-                        let hi = b::load(&$crate::lanes::chunk::<_, L>(y, j, m));
-                        v[k] = b::mul(half, b::add(lo, hi));
-                    }
+                    $crate::calculus::integrate::cumulative_scan!(@part b, $($io)?; v, half, zero; y, i + k * L, m, k);
                 }
             }
             $crate::calculus::integrate::scan_step!(b; $COMP; v, e, zero, 1);
@@ -308,7 +328,7 @@ macro_rules! cumulative_scan {
                 for k in 0..K {
                     let m = n.saturating_sub(k * L).min(L);
                     if m > 0 {
-                        $crate::lanes::put(out, i + k * L, m, b::store(r[k]));
+                        $crate::calculus::integrate::cumulative_scan!(@put b, $($io)?; out, i + k * L, m, r[k]);
                     }
                 }
             }
@@ -357,7 +377,8 @@ macro_rules! scan_step {
 )]
 pub(crate) use scan_step;
 
-/// The scalar binding with the (unused: one lane) `shift_up`.
+/// The scalar binding with the (unused: one lane) `shift_up`, for
+/// [`cumulative_scalar`] without vectors.
 mod scan_scalar {
     pub(crate) use crate::poly::f64s::*;
     pub(crate) fn shift_up(_: f64, v: f64, _: usize) -> f64 {
@@ -365,7 +386,165 @@ mod scan_scalar {
     }
 }
 
-/// [`cumulative_scan!`] on the scalar binding: the portable path.
+/// [`cumulative_scan!`]'s order on plain `f64`s: the portable path (and
+/// every arch's scalar tier). Written out rather than expanded from the
+/// macro on a one-lane binding: the block lives in a `[f64; 16]` and each
+/// tree level is a loop with constant bounds (no bounds checks, and LLVM
+/// vectorizes the levels where the target has vectors), the 17 samples of
+/// a block are widened once, and the plain tree skips the additions of the
+/// zeros shifted in (`v[j] + 0` for `j < s`): `v[j]` stays the same up to
+/// the sign of a zero, which no output can see (every output is `carry +
+/// v[j]` with a carry that is never `-0`, see `scan_block`). Compensated
+/// keeps those additions: a two-sum with an infinity makes a NaN error
+/// term, so they are not no-ops there; and without
+/// [`AUTO_VECTORS`](super::slices::AUTO_VECTORS) it takes the macro.
+#[inline(never)]
 pub(crate) fn cumulative_scalar<T: Elem, const COMP: bool>(y: &[T], h: f64, out: &mut [T]) {
-    cumulative_scan!(scan_scalar; COMP; y, h, out);
+    if COMP && !super::slices::AUTO_VECTORS {
+        // Without vectors the unrolled compensated block (32 live values)
+        // spills: the macro's loop over one-lane "vectors" is faster there.
+        cumulative_scan!(scan_scalar; COMP; y, h, out);
+        return;
+    }
+    let Some(o) = out.first_mut() else { return };
+    *o = T::put(0.0);
+    if y.len() < 2 {
+        return;
+    }
+    let half = h * 0.5;
+    // The carry (the last output) and, compensated, its error term.
+    let mut carry = (0.0, 0.0);
+    // Block `b` takes the increments `1 + 16b ..= 16 + 16b`, from the 17
+    // samples `y[16b ..= 16b + 16]` into `out[1 + 16b ..]`.
+    let mut done = 0;
+    for o in out[1..].as_chunks_mut::<16>().0 {
+        let Some(blk) = y[done..].first_chunk::<17>() else {
+            break;
+        };
+        let w: [f64; 17] = blk.map(T::get);
+        let v: [f64; 16] = core::array::from_fn(|j| half * (w[j] + w[j + 1]));
+        let r = scan_block::<COMP>(v, &mut carry);
+        *o = r.map(T::put);
+        done += 16;
+    }
+    // The last block: `m < 16` increments, zero-padded (the padding only
+    // reaches lanes above `m`: the scan is a prefix).
+    let m = y.len() - 1 - done;
+    if m > 0 {
+        let w = &y[done..];
+        let v: [f64; 16] = core::array::from_fn(|j| {
+            if j < m {
+                half * (w[j].get() + w[j + 1].get())
+            } else {
+                0.0
+            }
+        });
+        let r = scan_block::<COMP>(v, &mut carry);
+        for (o, &r) in out[1 + done..].iter_mut().zip(&r[..m]) {
+            *o = T::put(r);
+        }
+    }
+}
+
+/// One block of [`cumulative_scalar`]: the Hillis-Steele prefix of `v`,
+/// then `carry + v[j]`; `carry` becomes the block's last output.
+///
+/// The carry is never `-0`: it starts `+0`, and a sum is `-0` only if both
+/// terms are (round to nearest). So `carry + v[j]` hides the sign of a zero
+/// `v[j]`, which lets the plain tree skip `v[j] + 0`.
+#[inline(always)]
+#[allow(
+    clippy::inline_always,
+    reason = "one call site per element type and mode, in the block loop"
+)]
+fn scan_block<const COMP: bool>(mut v: [f64; 16], carry: &mut (f64, f64)) -> [f64; 16] {
+    let (cs, ce) = *carry;
+    if COMP {
+        // In pairs (`[f64; 2]`): the shape of the narrowest vector tier,
+        // which LLVM keeps in vector registers here.
+        let mut v: [Pair; 8] = core::array::from_fn(|k| [v[2 * k], v[2 * k + 1]]);
+        let mut e = [[0.0; 2]; 8];
+        (v, e) = scan_level_comp::<1>(v, e);
+        (v, e) = scan_level_comp::<2>(v, e);
+        (v, e) = scan_level_comp::<4>(v, e);
+        (v, e) = scan_level_comp::<8>(v, e);
+        let (mut r, mut tc) = ([0.0f64; 16], ([0.0; 2], [0.0; 2]));
+        for k in 0..8 {
+            let (t, err) = two_sum2([cs; 2], v[k]);
+            let c = add2(add2([ce; 2], e[k]), err);
+            [r[2 * k], r[2 * k + 1]] = add2(t, c);
+            tc = (t, c);
+        }
+        *carry = (tc.0[1], tc.1[1]);
+        r
+    } else {
+        v = scan_level::<8>(scan_level::<4>(scan_level::<2>(scan_level::<1>(v))));
+        let r = v.map(|v| cs + v);
+        *carry = (r[15], 0.0);
+        r
+    }
+}
+
+/// Two lanes of [`scan_block`]'s compensated path.
+type Pair = [f64; 2];
+
+#[inline(always)]
+#[allow(clippy::inline_always, reason = "two adds")]
+fn add2(a: Pair, b: Pair) -> Pair {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+#[inline(always)]
+#[allow(clippy::inline_always, reason = "two subtractions")]
+fn sub2(a: Pair, b: Pair) -> Pair {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+/// Knuth's two-sum per lane: `a + b = t + err` exactly.
+#[inline(always)]
+#[allow(clippy::inline_always, reason = "a handful of adds")]
+fn two_sum2(a: Pair, b: Pair) -> (Pair, Pair) {
+    let t = add2(a, b);
+    let bp = sub2(t, a);
+    (t, add2(sub2(a, sub2(t, bp)), sub2(b, bp)))
+}
+
+/// One plain level of the tree: `v[j] + v[j - S]` for `j >= S` (the rest
+/// kept, see [`scan_block`]). `S` a constant, so every index is: the loop
+/// unrolls and LLVM vectorizes it.
+#[inline(always)]
+#[allow(clippy::inline_always, reason = "four calls, in the block loop")]
+fn scan_level<const S: usize>(v: [f64; 16]) -> [f64; 16] {
+    let mut r = v;
+    for j in S..16 {
+        r[j] = v[j] + v[j - S];
+    }
+    r
+}
+
+/// One compensated level on the 8 pairs, the zeros shifted in for lanes
+/// `j < S` included: `(v[j], e[j]) = (t, (e[j] + e[j - S]) + err)` with
+/// `v[j] + v[j - S] = t + err`. `S = 1` takes the lane below across pairs.
+#[inline(always)]
+#[allow(clippy::inline_always, reason = "four calls, in the block loop")]
+fn scan_level_comp<const S: usize>(v: [Pair; 8], e: [Pair; 8]) -> ([Pair; 8], [Pair; 8]) {
+    let (mut rv, mut re) = (v, e);
+    for k in 0..8 {
+        let (sv, se) = if S == 1 {
+            let (pv, pe) = if k > 0 {
+                (v[k - 1][1], e[k - 1][1])
+            } else {
+                (0.0, 0.0)
+            };
+            ([pv, v[k][0]], [pe, e[k][0]])
+        } else if k >= S / 2 {
+            (v[k - S / 2], e[k - S / 2])
+        } else {
+            ([0.0; 2], [0.0; 2])
+        };
+        let (t, err) = two_sum2(v[k], sv);
+        re[k] = add2(add2(e[k], se), err);
+        rv[k] = t;
+    }
+    (rv, re)
 }

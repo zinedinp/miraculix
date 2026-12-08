@@ -612,7 +612,7 @@ fn f32_sampled_against_the_reference() {
 /// Every finite `f32`, every unit, both families, sin and cos.
 /// `cargo test --release -- --ignored --nocapture f32_exhaustive`
 #[test]
-#[ignore = "exhaustive, about a minute in release on 16 threads"]
+#[ignore = "exhaustive, about 5 minutes in release on 16 threads"]
 fn f32_exhaustive() {
     use std::sync::atomic::{AtomicU64, Ordering};
     let t0 = std::time::Instant::now();
@@ -688,6 +688,20 @@ fn f32_exhaustive() {
         t0.elapsed().as_secs_f64(),
         worst.lock().unwrap(),
         wrong_rounding.load(Ordering::Relaxed)
+    );
+    // Each case was checked against `F32_BOUND` above; this also fails if no
+    // case of a unit or family ran (a worst of 0) or a worst went NaN.
+    for (unit, w) in Angle::ALL.iter().zip(worst.lock().unwrap().iter()) {
+        assert!(
+            w.iter().all(|&e| e > 0.0 && e <= F32_BOUND),
+            "{unit:?} max error (unfused, fused) {w:?} not in (0, {F32_BOUND}]"
+        );
+    }
+    // Correctly rounded: every result is the reference rounded to `f32`.
+    assert_eq!(
+        wrong_rounding.load(Ordering::Relaxed),
+        0,
+        "results differ from the rounded f64 reference"
     );
 }
 
