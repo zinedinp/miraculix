@@ -4026,102 +4026,110 @@ simd_insert_imm! {
 // already pointed at ("the shape a masked partial/tail load or store
 // needs").
 //
-// Mask-width-16 element types (f32/i32/u32) reuse `self.mask_between_mask16`
-// directly (same token). Mask-width-8 types (f64/i64/u64) do *not* reuse
-// `Avx512Dq::mask_between_mask8`: the load/store instructions below are
-// plain AVX-512F (only k-register ALU ops on 8-bit masks need DQ), so
-// `low_mask8` duplicates that one-line formula instead of pulling in a
-// second token for no hardware reason.
+// Every partial load and store in the crate (these, `partial_k!` in
+// `ops/extra.rs`) builds its `k` mask with the one formula of
+// [`tail_mask`], truncated to the mask width: the same bits as
+// `mask_between_mask16(len.min(16))` (and as `Avx512Dq::mask_between_mask8`,
+// whose token the 8-lane forms do not need: the loads and stores are plain
+// AVX-512F). One formula means a kernel that loads one slice and stores
+// another of the same length (`partial_load_i32x16` then
+// `partial_store_u16x16`) computes the mask once: the compiler merges the
+// two identical expressions.
 //
-// i16/i8 (BW-gated, mask32/mask64) are intentionally not covered: nothing
-// built so far uses them, and adding two more element types here would be
-// exactly the kind of unrequested breadth this primitive doesn't need yet.
-fn low_mask8(n: u32) -> u8 {
-    if n >= 8 { u8::MAX } else { (1u8 << n) - 1 }
+// i16/u16 (BW-gated, mask32) and the 256-bit `k`-masked forms (BW + VL,
+// F + VL) live in `ops/extra.rs` (`partial_k!`); i8 is not covered.
+
+/// The `k` mask of a partial load or store of `len` elements into `lanes`
+/// lanes: bits `0..min(len, lanes)`. `lanes <= 32`; callers truncate to
+/// their mask width.
+#[inline]
+pub(crate) fn tail_mask(len: usize, lanes: usize) -> u64 {
+    debug_assert!(lanes <= 32);
+    (1u64 << len.min(lanes)) - 1
 }
 
 impl Avx512f {
     /// Loads `slice.len().min(16)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_f32x16(self, slice: &[f32]) -> [f32; 16] {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_load_f32x16_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(16)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_f32x16(self, v: [f32; 16], slice: &mut [f32]) {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_store_f32x16_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 
     /// Loads `slice.len().min(8)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_f64x8(self, slice: &[f64]) -> [f64; 8] {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_load_f64x8_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(8)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_f64x8(self, v: [f64; 8], slice: &mut [f64]) {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_store_f64x8_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 
     /// Loads `slice.len().min(16)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_i32x16(self, slice: &[i32]) -> [i32; 16] {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_load_i32x16_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(16)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_i32x16(self, v: [i32; 16], slice: &mut [i32]) {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_store_i32x16_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 
     /// Loads `slice.len().min(16)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_u32x16(self, slice: &[u32]) -> [u32; 16] {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_load_u32x16_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(16)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_u32x16(self, v: [u32; 16], slice: &mut [u32]) {
-        let mask = self.mask_between_mask16(slice.len().min(16) as u32);
+        let mask = tail_mask(slice.len(), 16) as u16;
         unsafe { partial_store_u32x16_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 
     /// Loads `slice.len().min(8)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_i64x8(self, slice: &[i64]) -> [i64; 8] {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_load_i64x8_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(8)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_i64x8(self, v: [i64; 8], slice: &mut [i64]) {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_store_i64x8_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 
     /// Loads `slice.len().min(8)` elements from the front of `slice`, zero-padding the rest.
     #[inline]
     pub fn partial_load_u64x8(self, slice: &[u64]) -> [u64; 8] {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_load_u64x8_intrinsic(slice.as_ptr(), mask) }
     }
 
     /// Writes `slice.len().min(8)` elements of `v` to the front of `slice`; `v`'s remaining lanes are ignored.
     #[inline]
     pub fn partial_store_u64x8(self, v: [u64; 8], slice: &mut [u64]) {
-        let mask = low_mask8(slice.len().min(8) as u32);
+        let mask = tail_mask(slice.len(), 8) as u8;
         unsafe { partial_store_u64x8_intrinsic(slice.as_mut_ptr(), mask, &v) }
     }
 }

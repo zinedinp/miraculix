@@ -2594,6 +2594,11 @@ impl Avx512BwVl {
         (set.contains(Feature::Avx512bw) && set.contains(Feature::Avx512vl))
             .then_some(Avx512BwVl(()))
     }
+
+    /// From a [`V4`](crate::x86::bundles::V4) bundle, which proves BW and VL.
+    pub(crate) fn from_v4(_: crate::x86::bundles::V4) -> Self {
+        Avx512BwVl(())
+    }
 }
 
 macro_rules! avx512bw_vl_i8x16_binop_masked {

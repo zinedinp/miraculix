@@ -13,7 +13,7 @@ always takes the RVV path.
 | `detect_level() -> RiscvLevel` | `Gc` or `Vector` |
 | `detect_features()` | feature bitset, cached |
 | `warm_up()`, `detect_*_fresh()`, `shortpath::verify_or_panic()` | as on x86 ([caching](../detection-and-caching.md)) |
-| `ops::rvv::Rvv` | f32/i32 element-wise, FMA, reductions, compare/compress, `exp_f32`, `dot_i8_i32`, BFP_B row encode/decode. `asm!` loops that work for **any VLEN** |
+| `ops::rvv::Rvv` | f32/i32 element-wise, FMA, reductions, compare/compress, `exp_f32`, `dot_i8_i32`, BFP_B row encode/decode, `i32` row kernels with scalar weights (`weighted_sum2_i32`, `weighted_sum3_i32`, `split_affine3_i32` + `SplitAffineRow`). `asm!` loops that work for **any VLEN** |
 | `ops::zvfh::Zvfh`, `ops::zvfbf::{Zvfbfmin, Zvfbfwma}` | half / bfloat16 vectors |
 | `riscv::auto` | `add/sub/mul/fmadd_f32`, `add_i32` plus every reduction (same names as `x86::reduce`) |
 | `class::RiscvClass::detect()` | `VectorAccelerator` for a SiFive core with V and VLEN >= 512 (the X280 in Tenstorrent Blackhole) |

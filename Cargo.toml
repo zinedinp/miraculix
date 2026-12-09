@@ -1,6 +1,6 @@
 [package]
 name = "miraculix"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["Zinedin Polic"]
 edition = "2024"
 rust-version = "1.100.1"

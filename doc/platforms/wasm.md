@@ -24,7 +24,7 @@ instead.
 | `enable_simd128()`, `enable_relaxed_simd()` (+ `disable_*`, `is_*_enabled`) | runtime switches |
 | `detect_level() -> WasmLevel` | `Scalar`, `Simd128`, `RelaxedSimd`. **Not cached**, so `enable_*` takes effect immediately |
 | `detect_features()` | the current flags; also not cached |
-| Tokens | `ops::simd128::Simd128`, `ops::relaxed::RelaxedSimd` |
+| Tokens | `ops::simd128::Simd128`, `ops::relaxed::RelaxedSimd`; `Simd128` also has the x86-named `cvtepu16_i32x4`, `cvtepu16_high_i32x4` (Neon name) and `packus_i32x4` |
 | `auto_up` (alias `auto`) | ~200 element-wise ops with Arm-style names (`qadd`, `sum_*`) |
 
 `warm_up()` and `shortpath::verify_or_panic()` exist for API parity and do

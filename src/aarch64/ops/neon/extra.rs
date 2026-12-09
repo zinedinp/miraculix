@@ -1,11 +1,13 @@
 //! Neon ops that byte-table, bitset and mixed-precision kernels need:
-//! f32 <-> f64, byte zip, bit test, `movemask`, table lookups (`tbl`/`tbx`),
-//! 64-bit-half byte ops and a 256-entry byte lookup recipe.
+//! f32 <-> f64, `u16` <-> `i32` widen and narrow, byte zip, bit test,
+//! `movemask`, table lookups (`tbl`/`tbx`), 64-bit-half byte ops and a
+//! 256-entry byte lookup recipe.
 //!
 //! Names line up with the x86 side where the operation is the same, so a
 //! kernel can be written once: `movemask_i8x16`, `unpacklo_u8x16` /
 //! `unpackhi_u8x16`, `cvt_f32x4_to_f64x2`, `cvt_f64x2_to_f32x4`,
-//! `cvt_f32x4_to_f64x4`, `cvt_f64x4_to_f32x4`. Where the semantics differ the
+//! `cvt_f32x4_to_f64x4`, `cvt_f64x4_to_f32x4`, `cvtepu16_i32x4`,
+//! `packus_i32x4`, `reduce_max_u16x8`. Where the semantics differ the
 //! Neon name is used (`tbl_u8x16` is not `pshufb`: an index `>= 16` gives 0,
 //! and the high bit is not special).
 //!
@@ -75,6 +77,20 @@ fn rev_u8x16(v: uint8x16_t) -> uint8x16_t {
 #[cfg(target_endian = "big")]
 #[inline]
 #[target_feature(enable = "neon")]
+fn rev_u16x8(v: uint16x8_t) -> uint16x8_t {
+    let r = vrev64q_u16(v);
+    vextq_u16::<4>(r, r)
+}
+#[cfg(target_endian = "big")]
+#[inline]
+#[target_feature(enable = "neon")]
+fn rev_s32x4(v: int32x4_t) -> int32x4_t {
+    let r = vrev64q_s32(v);
+    vextq_s32::<2>(r, r)
+}
+#[cfg(target_endian = "big")]
+#[inline]
+#[target_feature(enable = "neon")]
 fn rev_s8x16(v: int8x16_t) -> int8x16_t {
     let r = vrev64q_s8(v);
     vextq_s8::<8>(r, r)
@@ -118,6 +134,12 @@ lane_io!(
     rev_f64x2
 );
 lane_io!(ld_u8x8, st_u8x8, uint8x8_t, u8, vld1_u8, vst1_u8, vrev64_u8);
+lane_io!(
+    ld_u16x8, st_u16x8, uint16x8_t, u16, vld1q_u16, vst1q_u16, rev_u16x8
+);
+lane_io!(
+    ld_s32x4, st_s32x4, int32x4_t, i32, vld1q_s32, vst1q_s32, rev_s32x4
+);
 lane_io!(
     ld_f32x2,
     st_f32x2,
@@ -278,6 +300,86 @@ unsafe fn cvt_f64x4_to_f32x4_impl(a: &[f64; 4]) -> [f32; 4] {
         let v = vcvt_high_f32_f64(lo, ld_f64x2(a.as_ptr().add(2)));
         let mut out = [0f32; 4];
         st_f32x4(out.as_mut_ptr(), v);
+        out
+    }
+}
+
+// u16 <-> i32
+
+impl Neon {
+    /// Zero-extends the **low 4** `u16` lanes to `i32` (`ushll`); lanes
+    /// 4..8 are ignored. Same name and meaning as `Sse41::cvtepu16_i32x4`
+    /// (`pmovzxwd`).
+    #[inline]
+    pub fn cvtepu16_i32x4(self, a: [u16; 8]) -> [i32; 4] {
+        // SAFETY: the token proves Neon.
+        unsafe { cvtepu16_i32x4_impl(&a) }
+    }
+
+    /// Zero-extends the **high 4** `u16` lanes to `i32` (`ushll2`, alias
+    /// `uxtl2`): with [`Neon::cvtepu16_i32x4`] all eight lanes, in order.
+    #[inline]
+    pub fn cvtepu16_high_i32x4(self, a: [u16; 8]) -> [i32; 4] {
+        // SAFETY: the token proves Neon.
+        unsafe { cvtepu16_high_i32x4_impl(&a) }
+    }
+
+    /// Largest of all 8 lanes, unsigned: [`Neon::maxv_u16x8`] (`umaxv`)
+    /// under the x86 name (`Sse41::reduce_max_u16x8`).
+    #[inline]
+    pub fn reduce_max_u16x8(self, a: [u16; 8]) -> u16 {
+        self.maxv_u16x8(a)
+    }
+
+    /// `i32` to `u16` with saturation, `clamp(x, 0, 65535)` (`sqxtun` +
+    /// `sqxtun2`); `out[..4]` from `a`, `out[4..]` from `b`. Same name and
+    /// meaning as `Sse41::packus_i32x4` (`packusdw`).
+    #[inline]
+    pub fn packus_i32x4(self, a: [i32; 4], b: [i32; 4]) -> [u16; 8] {
+        // SAFETY: the token proves Neon.
+        unsafe { packus_i32x4_impl(&a, &b) }
+    }
+}
+
+/// # Safety
+/// Caller proved Neon via [`Neon`].
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn cvtepu16_i32x4_impl(a: &[u16; 8]) -> [i32; 4] {
+    // SAFETY: lane-normalised loads and stores of whole arrays.
+    unsafe {
+        let wide = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(ld_u16x8(a.as_ptr()))));
+        let mut out = [0i32; 4];
+        st_s32x4(out.as_mut_ptr(), wide);
+        out
+    }
+}
+
+/// # Safety
+/// Caller proved Neon via [`Neon`].
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn cvtepu16_high_i32x4_impl(a: &[u16; 8]) -> [i32; 4] {
+    // SAFETY: lane-normalised loads and stores of whole arrays.
+    unsafe {
+        let wide = vreinterpretq_s32_u32(vmovl_high_u16(ld_u16x8(a.as_ptr())));
+        let mut out = [0i32; 4];
+        st_s32x4(out.as_mut_ptr(), wide);
+        out
+    }
+}
+
+/// # Safety
+/// Caller proved Neon via [`Neon`].
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn packus_i32x4_impl(a: &[i32; 4], b: &[i32; 4]) -> [u16; 8] {
+    // SAFETY: lane-normalised loads and stores of whole arrays.
+    unsafe {
+        let lo = vqmovun_s32(ld_s32x4(a.as_ptr()));
+        let v = vqmovun_high_s32(lo, ld_s32x4(b.as_ptr()));
+        let mut out = [0u16; 8];
+        st_u16x8(out.as_mut_ptr(), v);
         out
     }
 }

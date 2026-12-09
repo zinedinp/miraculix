@@ -28,6 +28,33 @@ fn cvt_f32_f64() {
 }
 
 #[test]
+fn widen_and_narrow_u16_i32() {
+    let t = Neon::assume_baseline();
+    let w: [u16; 8] = [0, 1, 32767, 32768, 65535, 65534, 4096, 255];
+    for r in 0..8 {
+        let mut a = w;
+        a.rotate_left(r);
+        let want: [i32; 4] = core::array::from_fn(|i| i32::from(a[i]));
+        assert_eq!(t.cvtepu16_i32x4(a), want);
+        let want: [i32; 4] = core::array::from_fn(|i| i32::from(a[4 + i]));
+        assert_eq!(t.cvtepu16_high_i32x4(a), want);
+        assert_eq!(t.reduce_max_u16x8(a), *a.iter().max().unwrap());
+        assert_eq!(
+            t.reduce_max_u16x8(a.map(|x| x / 3)),
+            *a.iter().max().unwrap() / 3
+        );
+    }
+    let v: [i32; 8] = [0, -1, 65535, 65536, i32::MIN, i32::MAX, 32768, 12345];
+    for r in 0..8 {
+        let mut x = v;
+        x.rotate_left(r);
+        let (a, b) = ([x[0], x[1], x[2], x[3]], [x[4], x[5], x[6], x[7]]);
+        let want: [u16; 8] = x.map(|e| e.clamp(0, 65535) as u16);
+        assert_eq!(t.packus_i32x4(a, b), want);
+    }
+}
+
+#[test]
 fn test_zip_shift_sum() {
     let t = Neon::assume_baseline();
     let (a, b) = (bytes::<16>(1), bytes::<16>(99));

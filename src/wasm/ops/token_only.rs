@@ -2,7 +2,10 @@
 //! the result width differs), so no `_slice` and no `auto` fn. Same
 //! "tier-unique stays off `auto`" policy as x86 and aarch64.
 
-use core::arch::wasm32::{i8x16_swizzle, i16x8_q15mulr_sat, i32x4_dot_i16x8};
+use core::arch::wasm32::{
+    i8x16_swizzle, i16x8_q15mulr_sat, i32x4_dot_i16x8, u16x8_narrow_i32x4, u32x4_extend_high_u16x8,
+    u32x4_extend_low_u16x8,
+};
 
 use super::macros::{load, store};
 use super::simd128::Simd128;
@@ -45,6 +48,50 @@ impl Simd128 {
         fn imp(a: &[i16; 8], b: &[i16; 8]) -> [i16; 8] {
             let mut o = [0i16; 8];
             store(&mut o, i16x8_q15mulr_sat(load(a), load(b)));
+            o
+        }
+        imp(&a, &b)
+    }
+
+    /// `i32x4.extend_low_i16x8_u`: zero-extends the **low 4** `u16` lanes
+    /// to `i32`; lanes 4..8 are ignored. Same name and meaning as
+    /// `Sse41::cvtepu16_i32x4` (`pmovzxwd`).
+    #[inline]
+    pub fn cvtepu16_i32x4(self, a: [u16; 8]) -> [i32; 4] {
+        #[inline]
+        #[target_feature(enable = "simd128")]
+        fn imp(a: &[u16; 8]) -> [i32; 4] {
+            let mut o = [0i32; 4];
+            store(&mut o, u32x4_extend_low_u16x8(load(a)));
+            o
+        }
+        imp(&a)
+    }
+
+    /// `i32x4.extend_high_i16x8_u`: zero-extends the **high 4** `u16`
+    /// lanes to `i32`. Same name and meaning as `Neon::cvtepu16_high_i32x4`.
+    #[inline]
+    pub fn cvtepu16_high_i32x4(self, a: [u16; 8]) -> [i32; 4] {
+        #[inline]
+        #[target_feature(enable = "simd128")]
+        fn imp(a: &[u16; 8]) -> [i32; 4] {
+            let mut o = [0i32; 4];
+            store(&mut o, u32x4_extend_high_u16x8(load(a)));
+            o
+        }
+        imp(&a)
+    }
+
+    /// `i16x8.narrow_i32x4_u`: `i32` to `u16` with saturation,
+    /// `clamp(x, 0, 65535)`; `out[..4]` from `a`, `out[4..]` from `b`. Same
+    /// name and meaning as `Sse41::packus_i32x4` (`packusdw`).
+    #[inline]
+    pub fn packus_i32x4(self, a: [i32; 4], b: [i32; 4]) -> [u16; 8] {
+        #[inline]
+        #[target_feature(enable = "simd128")]
+        fn imp(a: &[i32; 4], b: &[i32; 4]) -> [u16; 8] {
+            let mut o = [0u16; 8];
+            store(&mut o, u16x8_narrow_i32x4(load(a), load(b)));
             o
         }
         imp(&a, &b)

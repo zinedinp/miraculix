@@ -7,6 +7,12 @@
 //! These cover what a kernel needs beyond conversions: elementwise
 //! add/mul/FMA, reductions, compare + select-by-index, a widening `i8` dot
 //! product, the `f32` dot product, `u16` dequantising and the sliding dot. Names and NaN rules match `x86::reduce` where both exist.
+//!
+//! Integer row kernels with scalar weights (`vmacc.vx`, wrapping `i32`):
+//! [`Rvv::weighted_sum2_i32`] / [`Rvv::weighted_sum3_i32`] (filters across
+//! rows, such as vertical resampling) and [`Rvv::split_affine3_i32`] (one
+//! output row of a 3x3 fixed-point matrix with offsets, a shift and a clamp,
+//! such as a colour matrix).
 
 use core::arch::asm;
 
@@ -927,5 +933,215 @@ impl Rvv {
                 }
             }
         }
+    }
+}
+
+/// One output row of [`Rvv::split_affine3_i32`]: a 3-input affine map in
+/// two-part fixed point, each coefficient split into a `high` and a `low`
+/// part (`a = high * 2^low_shift + low`), so the sums of products stay in
+/// `i32` where one-part coefficients with that many fractional bits would
+/// overflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SplitAffineRow {
+    /// High parts of the three coefficients.
+    pub high: [i32; 3],
+    /// Low parts of the three coefficients.
+    pub low: [i32; 3],
+    /// Offset of the high sum (a rounding half included, if wanted).
+    pub c: i32,
+    /// Offset of the low sum.
+    pub c_low: i32,
+    /// Arithmetic right shift of the low sum before it joins the high sum
+    /// (taken mod 32).
+    pub low_shift: u32,
+    /// Arithmetic right shift of the joined sum (taken mod 32).
+    pub shift: u32,
+    /// Lower clamp bound.
+    pub min: i32,
+    /// Upper clamp bound.
+    pub max: i32,
+}
+
+impl SplitAffineRow {
+    /// The scalar definition of one output of [`Rvv::split_affine3_i32`]
+    /// (the reference its tests compare with, usable as a remainder or
+    /// fallback path elsewhere).
+    #[must_use]
+    #[inline]
+    pub const fn eval(&self, x: [i32; 3]) -> i32 {
+        let (h, l) = (self.high, self.low);
+        let high = self
+            .c
+            .wrapping_add(h[0].wrapping_mul(x[0]))
+            .wrapping_add(h[1].wrapping_mul(x[1]))
+            .wrapping_add(h[2].wrapping_mul(x[2]));
+        let low = self
+            .c_low
+            .wrapping_add(l[0].wrapping_mul(x[0]))
+            .wrapping_add(l[1].wrapping_mul(x[1]))
+            .wrapping_add(l[2].wrapping_mul(x[2]));
+        let v = high
+            .wrapping_add(low.wrapping_shr(self.low_shift))
+            .wrapping_shr(self.shift);
+        let v = if v > self.max { self.max } else { v };
+        if v < self.min { self.min } else { v }
+    }
+}
+
+impl Rvv {
+    /// `out[i] = w[0] * x[0][i] + w[1] * x[1][i]`, wrapping (`vmul.vx` +
+    /// `vmacc.vx`, LMUL 8).
+    ///
+    /// # Panics
+    /// If the slices differ in length.
+    pub fn weighted_sum2_i32(self, x: [&[i32]; 2], w: [i32; 2], out: &mut [i32]) {
+        let n = out.len();
+        assert!(x[0].len() == n && x[1].len() == n);
+        if n == 0 {
+            return;
+        }
+        let (mut pa, mut pb, mut po, mut n) = (x[0].as_ptr(), x[1].as_ptr(), out.as_mut_ptr(), n);
+        // SAFETY: token proves V; reads `n` i32 from each input, writes `n`.
+        unsafe {
+            rvv_asm!(
+                ".option push",
+                ".option arch, +v",
+                "2:",
+                "vsetvli {vl}, {n}, e32, m8, ta, ma",
+                "vle32.v v8, ({a})",
+                "vle32.v v16, ({b})",
+                "vmul.vx v8, v8, {wa}",
+                "vmacc.vx v8, {wb}, v16",
+                "vse32.v v8, ({o})",
+                "sub {n}, {n}, {vl}",
+                "slli {t}, {vl}, 2",
+                "add {a}, {a}, {t}",
+                "add {b}, {b}, {t}",
+                "add {o}, {o}, {t}",
+                "bnez {n}, 2b",
+                ".option pop",
+                a = inout(reg) pa, b = inout(reg) pb, o = inout(reg) po, n = inout(reg) n,
+                wa = in(reg) w[0], wb = in(reg) w[1], vl = out(reg) _, t = out(reg) _
+            );
+        }
+        let _ = (pa, pb, po, n);
+    }
+
+    /// `out[i] = w[0] * x[0][i] + w[1] * x[1][i] + w[2] * x[2][i]`, wrapping
+    /// (`vmul.vx` + two `vmacc.vx`, LMUL 4).
+    ///
+    /// # Panics
+    /// If the slices differ in length.
+    pub fn weighted_sum3_i32(self, x: [&[i32]; 3], w: [i32; 3], out: &mut [i32]) {
+        let n = out.len();
+        assert!(x.iter().all(|r| r.len() == n));
+        if n == 0 {
+            return;
+        }
+        let (mut p0, mut p1, mut p2, mut po, mut n) = (
+            x[0].as_ptr(),
+            x[1].as_ptr(),
+            x[2].as_ptr(),
+            out.as_mut_ptr(),
+            n,
+        );
+        // SAFETY: token proves V; reads `n` i32 from each input, writes `n`.
+        unsafe {
+            rvv_asm!(
+                ".option push",
+                ".option arch, +v",
+                "2:",
+                "vsetvli {vl}, {n}, e32, m4, ta, ma",
+                "vle32.v v4, ({p0})",
+                "vle32.v v8, ({p1})",
+                "vle32.v v12, ({p2})",
+                "vmul.vx v16, v4, {w0}",
+                "vmacc.vx v16, {w1}, v8",
+                "vmacc.vx v16, {w2}, v12",
+                "vse32.v v16, ({o})",
+                "sub {n}, {n}, {vl}",
+                "slli {t}, {vl}, 2",
+                "add {p0}, {p0}, {t}",
+                "add {p1}, {p1}, {t}",
+                "add {p2}, {p2}, {t}",
+                "add {o}, {o}, {t}",
+                "bnez {n}, 2b",
+                ".option pop",
+                p0 = inout(reg) p0, p1 = inout(reg) p1, p2 = inout(reg) p2, o = inout(reg) po,
+                n = inout(reg) n, w0 = in(reg) w[0], w1 = in(reg) w[1], w2 = in(reg) w[2],
+                vl = out(reg) _, t = out(reg) _
+            );
+        }
+        let _ = (p0, p1, p2, po, n);
+    }
+
+    /// One output row of a 3x3 fixed-point matrix, [`SplitAffineRow::eval`]
+    /// for every `i`: with `H = c + sum high[j] x[j][i]` and
+    /// `L = c_low + sum low[j] x[j][i]` (wrapping),
+    /// `out[i] = clamp((H + (L >> low_shift)) >> shift, min, max)`, arithmetic
+    /// shifts taken mod 32, the clamp as `max(min(v, max), min)` (`min` wins
+    /// if `min > max`). Six `vmacc.vx`, `vsra`, `vmin`/`vmax`, LMUL 4.
+    ///
+    /// # Panics
+    /// If the slices differ in length.
+    pub fn split_affine3_i32(self, row: &SplitAffineRow, x: [&[i32]; 3], out: &mut [i32]) {
+        let n = out.len();
+        assert!(x.iter().all(|r| r.len() == n));
+        if n == 0 {
+            return;
+        }
+        let ([h0, h1, h2], [l0, l1, l2]) = (row.high, row.low);
+        let (mut p0, mut p1, mut p2, mut po, mut n) = (
+            x[0].as_ptr(),
+            x[1].as_ptr(),
+            x[2].as_ptr(),
+            out.as_mut_ptr(),
+            n,
+        );
+        // SAFETY: token proves V; reads `n` i32 from each input, writes `n`.
+        unsafe {
+            rvv_asm!(
+                ".option push",
+                ".option arch, +v",
+                "2:",
+                "vsetvli {vl}, {n}, e32, m4, ta, ma",
+                "vle32.v v4, ({p0})",
+                "vle32.v v8, ({p1})",
+                "vle32.v v12, ({p2})",
+                // H = c + h0 x0 + h1 x1 + h2 x2
+                "vmv.v.x v16, {c}",
+                "vmacc.vx v16, {h0}, v4",
+                "vmacc.vx v16, {h1}, v8",
+                "vmacc.vx v16, {h2}, v12",
+                // L = c_low + l0 x0 + l1 x1 + l2 x2
+                "vmv.v.x v20, {cl}",
+                "vmacc.vx v20, {l0}, v4",
+                "vmacc.vx v20, {l1}, v8",
+                "vmacc.vx v20, {l2}, v12",
+                // (H + (L >> low_shift)) >> shift, clamped
+                "vsra.vx v20, v20, {ls}",
+                "vadd.vv v16, v16, v20",
+                "vsra.vx v16, v16, {sh}",
+                "vmin.vx v16, v16, {hi}",
+                "vmax.vx v16, v16, {lo}",
+                "vse32.v v16, ({o})",
+                "sub {n}, {n}, {vl}",
+                "slli {t}, {vl}, 2",
+                "add {p0}, {p0}, {t}",
+                "add {p1}, {p1}, {t}",
+                "add {p2}, {p2}, {t}",
+                "add {o}, {o}, {t}",
+                "bnez {n}, 2b",
+                ".option pop",
+                p0 = inout(reg) p0, p1 = inout(reg) p1, p2 = inout(reg) p2, o = inout(reg) po,
+                n = inout(reg) n, c = in(reg) row.c, cl = in(reg) row.c_low,
+                h0 = in(reg) h0, h1 = in(reg) h1, h2 = in(reg) h2,
+                l0 = in(reg) l0, l1 = in(reg) l1, l2 = in(reg) l2,
+                ls = in(reg) row.low_shift, sh = in(reg) row.shift,
+                hi = in(reg) row.max, lo = in(reg) row.min,
+                vl = out(reg) _, t = out(reg) _
+            );
+        }
+        let _ = (p0, p1, p2, po, n);
     }
 }

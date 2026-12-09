@@ -29,8 +29,12 @@
 
 use super::ops::avx::{avx::Avx, avx2::Avx2, f16c::F16c, fma::Fma};
 use super::ops::avx512::{
-    avx512bw::Avx512Bw, avx512cd::Avx512cd, avx512dq::Avx512Dq, avx512f::Avx512f,
-    avx512vbmi::Avx512Vbmi, avx512vl::Avx512FVl,
+    avx512bw::Avx512Bw,
+    avx512cd::Avx512cd,
+    avx512dq::Avx512Dq,
+    avx512f::Avx512f,
+    avx512vbmi::Avx512Vbmi,
+    avx512vl::{Avx512BwVl, Avx512FVl},
 };
 use super::ops::sse::{sse2::Sse2, sse41::Sse41, sse42::Sse42, ssse3::Ssse3};
 use super::{FeatureSet, GenericLevel, detect_features};
@@ -104,6 +108,14 @@ impl V4 {
             avx512dq: Avx512Dq::from_features(set)?,
             avx512f_vl: Avx512FVl::from_features(set)?,
         })
+    }
+
+    /// The AVX-512BW + VL token (128/256-bit word ops such as
+    /// `partial_load_u16x16`), which the V4 level implies. Not a field, so
+    /// the struct stays as it was.
+    #[inline]
+    pub fn avx512bw_vl(self) -> Avx512BwVl {
+        Avx512BwVl::from_v4(self)
     }
 }
 

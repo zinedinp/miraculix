@@ -390,6 +390,28 @@ fn simd128_token_only_ops() {
     assert_eq!(t.q15mulr_sat_i16x8(x, y), q);
 }
 
+#[test]
+fn simd128_widen_and_narrow_match_x86() {
+    let t = simd128();
+    let w: [u16; 8] = [0, 1, 32767, 32768, 65535, 65534, 4096, 255];
+    for r in 0..8 {
+        let mut a = w;
+        a.rotate_left(r);
+        let want: [i32; 4] = core::array::from_fn(|i| i32::from(a[i]));
+        assert_eq!(t.cvtepu16_i32x4(a), want);
+        let want: [i32; 4] = core::array::from_fn(|i| i32::from(a[4 + i]));
+        assert_eq!(t.cvtepu16_high_i32x4(a), want);
+    }
+    let v: [i32; 8] = [0, -1, 65535, 65536, i32::MIN, i32::MAX, 32768, 12345];
+    for r in 0..8 {
+        let mut x = v;
+        x.rotate_left(r);
+        let (a, b) = ([x[0], x[1], x[2], x[3]], [x[4], x[5], x[6], x[7]]);
+        let want: [u16; 8] = x.map(|e| e.clamp(0, 65535) as u16);
+        assert_eq!(t.packus_i32x4(a, b), want);
+    }
+}
+
 #[cfg(any(feature = "wasm-relaxed-simd", target_feature = "relaxed-simd"))]
 mod relaxed {
     use crate::wasm::ops::relaxed::RelaxedSimd;

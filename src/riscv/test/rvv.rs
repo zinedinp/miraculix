@@ -214,3 +214,118 @@ fn dot_and_affine_match_the_portable_code() {
     }
     assert_eq!(t.dot_f32(&[], &[]), 0.0);
 }
+
+/// Full-range `i32` with the edges forced in.
+fn ints(n: usize, seed: u32) -> Vec<i32> {
+    let mut s = seed | 1;
+    (0..n)
+        .map(|i| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            match i % 11 {
+                3 => i32::MIN,
+                5 => i32::MAX,
+                7 => 0,
+                9 => -1,
+                _ => s as i32,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn weighted_sums_wrap_as_the_scalar_definition() {
+    use crate::riscv::ops::rvv::SplitAffineRow;
+    let _ = SplitAffineRow::default();
+    let Some(t) = Rvv::detect() else { return };
+    for n in lengths() {
+        let (a, b, c) = (ints(n, 1 + n as u32), ints(n, 2 + n as u32), ints(n, 3));
+        for w in [
+            [0, 0, 0],
+            [1, 2, 1],
+            [-3, 7, i32::MIN],
+            [i32::MAX, -1, 65536],
+        ] {
+            let mut out = vec![0; n];
+            t.weighted_sum2_i32([&a, &b], [w[0], w[1]], &mut out);
+            for i in 0..n {
+                let want = w[0]
+                    .wrapping_mul(a[i])
+                    .wrapping_add(w[1].wrapping_mul(b[i]));
+                assert_eq!(out[i], want, "sum2 {n} {i} {w:?}");
+            }
+            t.weighted_sum3_i32([&a, &b, &c], w, &mut out);
+            for i in 0..n {
+                let want = w[0]
+                    .wrapping_mul(a[i])
+                    .wrapping_add(w[1].wrapping_mul(b[i]))
+                    .wrapping_add(w[2].wrapping_mul(c[i]));
+                assert_eq!(out[i], want, "sum3 {n} {i} {w:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn split_affine_is_its_scalar_definition() {
+    use crate::riscv::ops::rvv::SplitAffineRow;
+    let Some(t) = Rvv::detect() else { return };
+    let rows = [
+        // A BT.709-like row: 2^13 low parts, offsets with the rounding half.
+        SplitAffineRow {
+            high: [3483, 11718, 1183],
+            low: [1234, 8000, 17],
+            c: 1 << 11,
+            c_low: 0,
+            low_shift: 13,
+            shift: 12,
+            min: 0,
+            max: 4095,
+        },
+        SplitAffineRow {
+            high: [-1877, -6324, 8192],
+            low: [4000, 300, 0],
+            c: (128 << 12) + (1 << 11),
+            c_low: 4095,
+            low_shift: 13,
+            shift: 12,
+            min: i32::MIN,
+            max: i32::MAX,
+        },
+        // Wrapping, shifts past 31 (mod 32) and `min > max`.
+        SplitAffineRow {
+            high: [i32::MAX, i32::MIN, -1],
+            low: [7, -7, 65536],
+            c: -5,
+            c_low: i32::MIN,
+            low_shift: 45,
+            shift: 33,
+            min: 100,
+            max: -100,
+        },
+    ];
+    for n in lengths() {
+        let small: Vec<Vec<i32>> = (0..3)
+            .map(|k| {
+                (0..n)
+                    .map(|i| ((i * 7919 + k * 31) % 65537) as i32)
+                    .collect()
+            })
+            .collect();
+        let wide: Vec<Vec<i32>> = (0..3).map(|k| ints(n, 11 + k as u32)).collect();
+        for x in [&small, &wide] {
+            for row in &rows {
+                let mut out = vec![0; n];
+                t.split_affine3_i32(row, [&x[0], &x[1], &x[2]], &mut out);
+                for i in 0..n {
+                    assert_eq!(
+                        out[i],
+                        row.eval([x[0][i], x[1][i], x[2][i]]),
+                        "{n} {i} {row:?}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -63,7 +63,7 @@ the portable path.
 
 | Area | Tokens (in `aarch64::ops::...`) |
 |---|---|
-| Neon base | `neon::neon::Neon`, plus x86-named helpers in `neon::extra` (`movemask_i8x16`, `tbl_u8x16`, ...) |
+| Neon base | `neon::neon::Neon`, plus x86-named helpers in `neon::extra` (`movemask_i8x16`, `cvtepu16_i32x4`, `cvtepu16_high_i32x4`, `packus_i32x4`, `reduce_max_u16x8`, `tbl_u8x16`, ...) |
 | Neon extensions | `Dotprod`, `I8mm`, `Bf16`, `Fp16Neon`, `Fhm`, `Rdm`, `Fcma`, `Frintts`, `Jscvt`, `Fp8` |
 | Crypto | `Aes`, `Pmull`, `Sha` (SHA1 + SHA2), `Sha3`, `Sha512`, `Sm3`, `Sm4` |
 | Other | `Crc32`, `Rng` |
